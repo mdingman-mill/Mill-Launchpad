@@ -13,6 +13,7 @@ import { dataService } from '../services/dataService';
 import { billingService } from '../services/billingService';
 import { authService } from '../services/authService';
 import { generateActivityReportPdf } from '../utils/activityReportPdf';
+import { OrganizationProfileForm } from './OrganizationProfileForm';
 import {
   CreditCard,
   Zap,
@@ -56,10 +57,9 @@ interface AccountBillingViewProps {
   organization?: Organization | null;
   teams?: TeamSummary[];
   pendingTeamInvites?: TeamInvite[];
-  requestedTab?: { tab: TabKey; key: number };
+  requestedTab?: { tab: TabKey; edit?: boolean; key: number };
   inviteOnlyMode?: boolean;
   onOpenUpgrade: () => void;
-  onEditProfile: () => void;
   onViewReceipt: (invoice: Invoice) => void;
   onUserUpdated: (user: User) => void;
   onOrganizationUpdated?: (org: Organization) => void;
@@ -252,7 +252,6 @@ export const AccountBillingView: React.FC<AccountBillingViewProps> = ({
   requestedTab,
   inviteOnlyMode = false,
   onOpenUpgrade,
-  onEditProfile,
   onViewReceipt,
   onUserUpdated,
   onOrganizationUpdated,
@@ -294,6 +293,9 @@ export const AccountBillingView: React.FC<AccountBillingViewProps> = ({
   const [copiedLogId, setCopiedLogId] = useState<string | null>(null);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [isEditingProfile, setIsEditingProfile] = useState<boolean>(
+    Boolean(requestedTab?.tab === 'profile' && requestedTab?.edit)
+  );
 
   useEffect(() => {
     if (propTeams) setLocalTeams(propTeams);
@@ -335,21 +337,30 @@ export const AccountBillingView: React.FC<AccountBillingViewProps> = ({
 
   useEffect(() => {
     setManagedTeamId(null);
+    setIsEditingProfile(false);
     loadTeamState();
     refreshUserTeams();
   }, [user.id, user.organizationId]);
 
   useEffect(() => {
     if (requestedTab?.tab) {
-      setActiveTab(requestedTab.tab);
-      if (requestedTab.tab === 'teams') {
+      const nextTab = inviteOnlyMode && requestedTab.tab === 'billing' ? 'plan' : requestedTab.tab;
+      setActiveTab(nextTab);
+      setIsEditingProfile(Boolean(nextTab === 'profile' && requestedTab.edit));
+      if (nextTab === 'teams') {
         refreshUserTeams();
-      } else if (requestedTab.tab === 'team') {
+      } else if (nextTab === 'team') {
         setManagedTeamId(null);
         loadTeamState();
       }
     }
-  }, [requestedTab?.key]);
+  }, [requestedTab?.key, inviteOnlyMode]);
+
+  useEffect(() => {
+    if (inviteOnlyMode && activeTab === 'billing') {
+      setActiveTab('plan');
+    }
+  }, [inviteOnlyMode, activeTab]);
 
   // Sync latest activities whenever the view opens or changes
   const refreshActivities = () => {
@@ -837,6 +848,7 @@ export const AccountBillingView: React.FC<AccountBillingViewProps> = ({
   const selectAccountTab = (tabKey: TabKey) => {
     setActiveTab(tabKey);
     setMobileNavOpen(false);
+    setIsEditingProfile(false);
     if (tabKey === 'activity') refreshActivities();
     if (tabKey === 'teams') refreshUserTeams();
     if (tabKey === 'team') {
@@ -858,9 +870,9 @@ export const AccountBillingView: React.FC<AccountBillingViewProps> = ({
     }>;
   }> = [
     {
-      groupLabel: 'Workspace & Plan',
+      groupLabel: inviteOnlyMode ? 'Workspace & Usage' : 'Workspace & Plan',
       items: [
-        { key: 'plan', label: 'Plan & Usage', icon: Zap },
+        { key: 'plan', label: inviteOnlyMode ? 'Usage & Quota' : 'Plan & Usage', icon: Zap },
         {
           key: 'teams',
           label: 'Manage Teams',
@@ -881,7 +893,7 @@ export const AccountBillingView: React.FC<AccountBillingViewProps> = ({
       ],
     },
     {
-      groupLabel: 'Activity & Billing',
+      groupLabel: inviteOnlyMode ? 'Activity' : 'Activity & Billing',
       items: [
         {
           key: 'activity',
@@ -889,12 +901,16 @@ export const AccountBillingView: React.FC<AccountBillingViewProps> = ({
           icon: History,
           meta: `${activities.length}`,
         },
-        {
-          key: 'billing',
-          label: 'Billing & Invoices',
-          icon: CreditCard,
-          meta: invoices.length > 0 ? `${invoices.length}` : undefined,
-        },
+        ...(!inviteOnlyMode
+          ? [
+              {
+                key: 'billing' as TabKey,
+                label: 'Billing & Invoices',
+                icon: CreditCard,
+                meta: invoices.length > 0 ? `${invoices.length}` : undefined,
+              },
+            ]
+          : []),
       ],
     },
     {
@@ -914,19 +930,21 @@ export const AccountBillingView: React.FC<AccountBillingViewProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-200/80">
         <div>
           <div className="flex items-center gap-2 text-xs text-slate-500 mb-1">
-            <span>Account &amp; Billing</span>
+            <span>{inviteOnlyMode ? 'Account' : 'Account & Billing'}</span>
             <span aria-hidden="true">/</span>
             <span className="font-semibold text-slate-800">{activeNavItem.label}</span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 font-heading">
-            Account &amp; Billing
+            {inviteOnlyMode ? 'Account' : 'Account & Billing'}
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 mt-1">
             Active workspace:{' '}
             <strong className="text-slate-800">
               {activeWorkspaceOrg?.name || user.organizationProfile?.orgName || 'Personal Workspace'}
             </strong>
-            {' · '}Manage teams, seats, brand profile, usage, and billing records.
+            {inviteOnlyMode
+              ? ' · Manage teams, seats, brand profile, and monthly usage.'
+              : ' · Manage teams, seats, brand profile, usage, and billing records.'}
           </p>
         </div>
 
@@ -1137,7 +1155,7 @@ export const AccountBillingView: React.FC<AccountBillingViewProps> = ({
                       <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200 uppercase">
                         {isActiveWorkspaceOwner ? 'Org Owner' : 'Org Member'}
                       </span>
-                      {hasDiscount && (
+                      {hasDiscount && !inviteOnlyMode && (
                         <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
                           Nonprofit 25% Off Active
                         </span>
@@ -1146,11 +1164,13 @@ export const AccountBillingView: React.FC<AccountBillingViewProps> = ({
                     <p className="text-xs text-slate-500 mt-1">{plan?.description}</p>
                   </div>
 
-                  <div className="flex items-center gap-2">
-                    <span className="px-3.5 py-1.5 rounded-xl bg-slate-100 text-slate-600 text-xs font-bold border border-slate-200">
-                      {inviteOnlyMode ? 'Invite-Only Mode (Paid plans disabled)' : 'Paid plans coming soon'}
-                    </span>
-                  </div>
+                  {!inviteOnlyMode && (
+                    <div className="flex items-center gap-2">
+                      <span className="px-3.5 py-1.5 rounded-xl bg-slate-100 text-slate-600 text-xs font-bold border border-slate-200">
+                        Paid plans coming soon
+                      </span>
+                    </div>
+                  )}
                 </div>
 
             {/* Usage Progress */}
@@ -1158,7 +1178,11 @@ export const AccountBillingView: React.FC<AccountBillingViewProps> = ({
               <div className="flex items-center justify-between text-xs font-bold text-slate-800">
                 <span className="flex items-center gap-1.5">
                   <Zap className="w-4 h-4 text-rose-600" />
-                  <span>Pooled Organization Quota (this billing month)</span>
+                  <span>
+                    {inviteOnlyMode
+                      ? 'Pooled Organization Quota (this month)'
+                      : 'Pooled Organization Quota (this billing month)'}
+                  </span>
                 </span>
                 <span className="font-mono tabular-nums">
                   {currentUsage} of {maxLimit} used ({usagePercentage}%)
@@ -1194,7 +1218,7 @@ export const AccountBillingView: React.FC<AccountBillingViewProps> = ({
             {/* Plan Highlights */}
             <div>
               <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wide mb-3">
-                Plan Entitlements
+                {inviteOnlyMode ? 'Workspace Entitlements' : 'Plan Entitlements'}
               </h4>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-600">
                 {plan?.features.map((feat, i) => (
@@ -1556,7 +1580,9 @@ export const AccountBillingView: React.FC<AccountBillingViewProps> = ({
                   <span>Activity History</span>
                 </h3>
                 <p className="text-xs text-slate-500 mt-1">
-                  Chronological record of recent AI tool generations, subscription plan changes, and workspace actions.
+                  {inviteOnlyMode
+                    ? 'Chronological record of recent AI tool generations, quota updates, and workspace actions.'
+                    : 'Chronological record of recent AI tool generations, subscription plan changes, and workspace actions.'}
                 </p>
               </div>
 
@@ -1597,12 +1623,14 @@ export const AccountBillingView: React.FC<AccountBillingViewProps> = ({
 
               <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100">
                 <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  Plan Changes
+                  {inviteOnlyMode ? 'Quota & Credits' : 'Plan Changes'}
                 </div>
                 <div className="text-xl font-black text-slate-900 font-mono tabular-nums mt-0.5">
                   {counts.plan}
                 </div>
-                <div className="text-[11px] text-slate-500 mt-0.5">Upgrades & bonus credits</div>
+                <div className="text-[11px] text-slate-500 mt-0.5">
+                  {inviteOnlyMode ? 'Bonus credits & cycles' : 'Upgrades & bonus credits'}
+                </div>
               </div>
 
               <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100">
@@ -1658,7 +1686,7 @@ export const AccountBillingView: React.FC<AccountBillingViewProps> = ({
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  Plan Changes ({counts.plan})
+                  {inviteOnlyMode ? 'Quota & Credits' : 'Plan Changes'} ({counts.plan})
                 </button>
                 <button
                   onClick={() => setActivityFilter('saved')}
@@ -1773,7 +1801,7 @@ export const AccountBillingView: React.FC<AccountBillingViewProps> = ({
                           </button>
                         )}
 
-                        {cls.category === 'plan' && (
+                        {cls.category === 'plan' && !inviteOnlyMode && (
                           <button
                             onClick={onOpenUpgrade}
                             className="px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1 transition-colors"
@@ -1804,113 +1832,132 @@ export const AccountBillingView: React.FC<AccountBillingViewProps> = ({
       )}
 
       {/* Tab 3: Organization Profile */}
-      {activeTab === 'profile' && (
-        <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
-            <div className="flex items-center gap-4">
-              <img
-                src={user.avatar}
-                alt={user.name}
-                className="w-14 h-14 rounded-full object-cover border border-slate-200"
-              />
-              <div>
-                <h3 className="text-base font-bold text-slate-900">{user.name}</h3>
-                <p className="text-xs text-slate-500">{user.email}</p>
-                <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                  <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-slate-100 text-slate-700">
-                    Active Team Role: {activeWorkspaceRole}
-                  </span>
-                  {user.role !== 'member' && (
-                    <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-rose-50 text-rose-700 border border-rose-200">
-                      App Role: {user.role.replace('_', ' ')}
+      {activeTab === 'profile' &&
+        (isEditingProfile && isActiveWorkspaceOwner ? (
+          <OrganizationProfileForm
+            user={user}
+            organization={activeWorkspaceOrg}
+            inviteOnlyMode={inviteOnlyMode}
+            mode="edit"
+            onCancel={() => setIsEditingProfile(false)}
+            onComplete={(updatedUser) => {
+              onUserUpdated(updatedUser);
+              const cachedOrg = dataService.getCachedOrganization();
+              if (cachedOrg) onOrganizationUpdated?.(cachedOrg);
+              setIsEditingProfile(false);
+              setFeedbackMsg('Organization details updated.');
+            }}
+          />
+        ) : (
+          <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
+              <div className="flex items-center gap-4">
+                <img
+                  src={user.avatar}
+                  alt={user.name}
+                  className="w-14 h-14 rounded-full object-cover border border-slate-200"
+                />
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">{user.name}</h3>
+                  <p className="text-xs text-slate-500">{user.email}</p>
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                    <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-slate-100 text-slate-700">
+                      Active Team Role: {activeWorkspaceRole}
                     </span>
-                  )}
+                    {user.role !== 'member' && (
+                      <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-rose-50 text-rose-700 border border-rose-200">
+                        App Role: {user.role.replace('_', ' ')}
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
-            </div>
 
-            {isActiveWorkspaceOwner ? (
-              <button
-                onClick={onEditProfile}
-                className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5 self-start sm:self-auto"
-              >
-                <Edit2 className="w-3.5 h-3.5" />
-                <span>Edit Organization Details</span>
-              </button>
-            ) : (
-              <div className="px-3.5 py-2 rounded-xl bg-slate-100 text-slate-600 text-xs font-semibold border border-slate-200 inline-flex items-center gap-1.5 self-start sm:self-auto">
-                <Lock className="w-3.5 h-3.5 text-slate-500" />
-                <span>Only the team owner can edit the brand profile</span>
-              </div>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100">
-              <span className="text-[10px] font-bold uppercase text-slate-400">Organization Name</span>
-              <p className="font-bold text-slate-900 mt-1">
-                {user.organizationProfile?.orgName || activeWorkspaceOrg?.name || 'Not configured yet'}
-              </p>
-              <p className="text-slate-500 mt-0.5">
-                {user.organizationProfile?.website || activeWorkspaceOrg?.website || 'No website provided'}
-              </p>
-            </div>
-
-            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100">
-              <span className="text-[10px] font-bold uppercase text-slate-400">Organization Category</span>
-              <p className="font-bold text-slate-900 mt-1">
-                {user.organizationProfile?.type || activeWorkspaceOrg?.type || 'Startup'}
-              </p>
-              <p className="text-slate-500 mt-0.5">
-                {isNonprofit
-                  ? hasDiscount
-                    ? '25% Nonprofit discount approved'
-                    : 'Nonprofit pending discount approval'
-                  : 'Early-stage commercial startup'}
-              </p>
-            </div>
-
-            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100 sm:col-span-2">
-              <span className="text-[10px] font-bold uppercase text-slate-400">What they do</span>
-              <p className="text-slate-700 mt-1">
-                {user.organizationProfile?.whatTheyDo || activeWorkspaceOrg?.whatTheyDo || 'Not configured yet'}
-              </p>
-            </div>
-
-            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100">
-              <span className="text-[10px] font-bold uppercase text-slate-400">Target Audience</span>
-              <p className="text-slate-700 mt-1">
-                {user.organizationProfile?.targetAudience || activeWorkspaceOrg?.targetAudience || 'Not configured yet'}
-              </p>
-            </div>
-
-            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100">
-              <span className="text-[10px] font-bold uppercase text-slate-400">Brand Tones</span>
-              <p className="text-slate-700 mt-1 font-semibold">
-                {user.organizationProfile?.brandTone?.join(', ') ||
-                  activeWorkspaceOrg?.brandTone?.join(', ') ||
-                  'Not configured yet'}
-              </p>
-            </div>
-
-            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100 sm:col-span-2">
-              <span className="text-[10px] font-bold uppercase text-slate-400">Top 6-Month Goals</span>
-              {(user.organizationProfile?.goals || activeWorkspaceOrg?.goals)?.length ? (
-                <ul className="list-disc list-inside text-slate-700 mt-1 space-y-0.5">
-                  {(user.organizationProfile?.goals || activeWorkspaceOrg?.goals)?.map((g, idx) => (
-                    <li key={idx}>{g}</li>
-                  ))}
-                </ul>
+              {isActiveWorkspaceOwner ? (
+                <button
+                  type="button"
+                  onClick={() => setIsEditingProfile(true)}
+                  className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5 self-start sm:self-auto cursor-pointer"
+                >
+                  <Edit2 className="w-3.5 h-3.5" />
+                  <span>Edit Organization Details</span>
+                </button>
               ) : (
-                <p className="text-slate-500 mt-1">No goals configured yet.</p>
+                <div className="px-3.5 py-2 rounded-xl bg-slate-100 text-slate-600 text-xs font-semibold border border-slate-200 inline-flex items-center gap-1.5 self-start sm:self-auto">
+                  <Lock className="w-3.5 h-3.5 text-slate-500" />
+                  <span>Only the team owner can edit the brand profile</span>
+                </div>
               )}
             </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100">
+                <span className="text-[10px] font-bold uppercase text-slate-400">Organization Name</span>
+                <p className="font-bold text-slate-900 mt-1">
+                  {user.organizationProfile?.orgName || activeWorkspaceOrg?.name || 'Not configured yet'}
+                </p>
+                <p className="text-slate-500 mt-0.5">
+                  {user.organizationProfile?.website || activeWorkspaceOrg?.website || 'No website provided'}
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100">
+                <span className="text-[10px] font-bold uppercase text-slate-400">Organization Category</span>
+                <p className="font-bold text-slate-900 mt-1">
+                  {user.organizationProfile?.type || activeWorkspaceOrg?.type || 'Startup'}
+                </p>
+                <p className="text-slate-500 mt-0.5">
+                  {isNonprofit
+                    ? inviteOnlyMode
+                      ? 'Registered 501(c)(3) Nonprofit'
+                      : hasDiscount
+                      ? '25% Nonprofit discount approved'
+                      : 'Nonprofit pending discount approval'
+                    : 'Early-stage commercial startup'}
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100 sm:col-span-2">
+                <span className="text-[10px] font-bold uppercase text-slate-400">What they do</span>
+                <p className="text-slate-700 mt-1">
+                  {user.organizationProfile?.whatTheyDo || activeWorkspaceOrg?.whatTheyDo || 'Not configured yet'}
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100">
+                <span className="text-[10px] font-bold uppercase text-slate-400">Target Audience</span>
+                <p className="text-slate-700 mt-1">
+                  {user.organizationProfile?.targetAudience || activeWorkspaceOrg?.targetAudience || 'Not configured yet'}
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100">
+                <span className="text-[10px] font-bold uppercase text-slate-400">Brand Tones</span>
+                <p className="text-slate-700 mt-1 font-semibold">
+                  {user.organizationProfile?.brandTone?.join(', ') ||
+                    activeWorkspaceOrg?.brandTone?.join(', ') ||
+                    'Not configured yet'}
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100 sm:col-span-2">
+                <span className="text-[10px] font-bold uppercase text-slate-400">Top 6-Month Goals</span>
+                {(user.organizationProfile?.goals || activeWorkspaceOrg?.goals)?.length ? (
+                  <ul className="list-disc list-inside text-slate-700 mt-1 space-y-0.5">
+                    {(user.organizationProfile?.goals || activeWorkspaceOrg?.goals)?.map((g, idx) => (
+                      <li key={idx}>{g}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-slate-500 mt-1">No goals configured yet.</p>
+                )}
+              </div>
+            </div>
           </div>
-        </div>
-      )}
+        ))}
 
       {/* Tab 4: Billing & Invoices */}
-      {activeTab === 'billing' && (
+      {activeTab === 'billing' && !inviteOnlyMode && (
         <div className="space-y-6">
           {/* Subscription & Billing Status */}
           <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">

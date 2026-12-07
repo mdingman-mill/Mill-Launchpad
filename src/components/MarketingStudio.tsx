@@ -166,7 +166,13 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
     if (!activeTool) return;
 
     if (isLimitReached) {
-      onRequireUpgrade();
+      if (inviteOnlyMode) {
+        setError(
+          `Monthly generation limit reached (${currentUsage}/${maxLimit}). Contact Millennium Agency if you need additional capacity.`
+        );
+      } else {
+        onRequireUpgrade();
+      }
       return;
     }
 
@@ -452,16 +458,18 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
                 <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
                 <span>
                   {inviteOnlyMode
-                    ? `You have reached your monthly generation limit (${currentUsage}/${maxLimit}). Paid plans are disabled in Invite-Only Mode.`
+                    ? `You have reached your monthly generation limit (${currentUsage}/${maxLimit}). Contact Millennium Agency if you need additional capacity.`
                     : `You have reached your 100% monthly generation limit (${currentUsage}/${maxLimit}). Upgrade to generate more.`}
                 </span>
               </div>
-              <button
-                onClick={onRequireUpgrade}
-                className="px-3.5 py-1.5 bg-rose-600 text-white font-bold rounded-xl hover:bg-rose-700 transition-colors"
-              >
-                {inviteOnlyMode ? 'View Plan' : 'Upgrade Plan'}
-              </button>
+              {!inviteOnlyMode && (
+                <button
+                  onClick={onRequireUpgrade}
+                  className="px-3.5 py-1.5 bg-rose-600 text-white font-bold rounded-xl hover:bg-rose-700 transition-colors"
+                >
+                  Upgrade Plan
+                </button>
+              )}
             </div>
           )}
 
@@ -471,12 +479,14 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
                 <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
                 <span>You have used {currentUsage} of {maxLimit} generations (over 80%).</span>
               </div>
-              <button
-                onClick={onRequireUpgrade}
-                className="font-bold text-amber-900 underline hover:text-amber-950"
-              >
-                View Plans
-              </button>
+              {!inviteOnlyMode && (
+                <button
+                  onClick={onRequireUpgrade}
+                  className="font-bold text-amber-900 underline hover:text-amber-950"
+                >
+                  View Plans
+                </button>
+              )}
             </div>
           )}
 
@@ -897,7 +907,7 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
 
               <div className="flex items-center justify-between text-[11px] text-slate-500">
                 <span>
-                  Plan: <strong className="text-slate-700">{plan?.name}</strong>
+                  {inviteOnlyMode ? 'Tier' : 'Plan'}: <strong className="text-slate-700">{plan?.name}</strong>
                   {organization && organization.memberIds && organization.memberIds.length > 1 && (
                     <span className="text-slate-400"> · Pooled team quota (your usage: {user.generationsUsedThisMonth || 0})</span>
                   )}
@@ -906,16 +916,14 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
               </div>
             </div>
 
-            <button
-              onClick={onRequireUpgrade}
-              className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition-all shadow-xs"
-            >
-              {inviteOnlyMode
-                ? 'View Plan Details'
-                : effectivePlanId === 'free'
-                ? 'Upgrade to Pro'
-                : 'Manage Subscription'}
-            </button>
+            {!inviteOnlyMode && (
+              <button
+                onClick={onRequireUpgrade}
+                className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition-all shadow-xs"
+              >
+                {effectivePlanId === 'free' ? 'Upgrade to Pro' : 'Manage Subscription'}
+              </button>
+            )}
           </div>
 
           {/* Filter Bar */}

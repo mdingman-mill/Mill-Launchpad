@@ -22,7 +22,7 @@ import { LibraryView } from './components/LibraryView';
 import { HistoryView } from './components/HistoryView';
 import { AccountBillingView } from './components/AccountBillingView';
 import { AdminPanel } from './components/AdminPanel';
-import { OnboardingModal } from './components/OnboardingModal';
+import { OrganizationProfileForm } from './components/OrganizationProfileForm';
 import { UpgradeModal } from './components/UpgradeModal';
 import { ReceiptModal } from './components/ReceiptModal';
 import { StrategyCallModal } from './components/StrategyCallModal';
@@ -51,7 +51,7 @@ export default function App() {
   );
   const [activeView, setActiveView] = useState<'tools' | 'library' | 'history' | 'account' | 'admin'>('tools');
   const [accountTabRequest, setAccountTabRequest] = useState<
-    { tab: 'plan' | 'teams' | 'activity' | 'profile' | 'billing' | 'team' | 'danger'; key: number } | undefined
+    { tab: 'plan' | 'teams' | 'activity' | 'profile' | 'billing' | 'team' | 'danger'; edit?: boolean; key: number } | undefined
   >(undefined);
   const [pendingToolLaunch, setPendingToolLaunch] = useState<{
     toolId: string;
@@ -215,6 +215,7 @@ export default function App() {
   };
 
   const handleOpenManageTeams = () => {
+    setOnboardingOpen(false);
     setAccountTabRequest({ tab: 'teams', key: Date.now() });
     setActiveView('account');
   };
@@ -242,10 +243,15 @@ export default function App() {
         currentOrganization={currentOrganization}
         teams={teams}
         pendingTeamInvites={pendingTeamInvites}
+        inviteOnlyMode={platformSettings.inviteOnlyMode}
         activeView={activeView}
-        onChangeView={setActiveView}
+        onChangeView={(view) => {
+          setOnboardingOpen(false);
+          setActiveView(view);
+        }}
         onOpenSignIn={handleGoogleSignIn}
         onOpenUpgrade={() => {
+          if (platformSettings.inviteOnlyMode) return;
           setUpgradeReason('upgrade_click');
           setUpgradeModalOpen(true);
         }}
@@ -255,6 +261,7 @@ export default function App() {
         onDeclineTeamInvite={handleDeclineTeamInvite}
         onOpenManageTeams={handleOpenManageTeams}
         onOpenAccountTab={(tab) => {
+          setOnboardingOpen(false);
           setAccountTabRequest({ tab, key: Date.now() });
           setActiveView('account');
         }}
@@ -282,44 +289,65 @@ export default function App() {
         <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
           {currentUser ? (
             <>
-              {activeView === 'tools' && (
-              <MarketingStudio
-                user={currentUser}
-                organization={currentOrganization}
-                inviteOnlyMode={platformSettings.inviteOnlyMode}
-                initialToolLaunch={pendingToolLaunch}
-                onClearInitialToolLaunch={() => setPendingToolLaunch(null)}
-                onUsageUpdated={(newOrgUsage, newMemberUsage) => {
-                  if (currentUser) {
-                    setCurrentUser({
-                      ...currentUser,
-                      generationsUsedThisMonth:
-                        typeof newMemberUsage === 'number'
-                          ? newMemberUsage
-                          : (currentUser.generationsUsedThisMonth || 0) + 1,
-                      totalGenerations: (currentUser.totalGenerations ?? currentUser.generationsUsedThisMonth ?? 0) + 1,
-                    });
-                  }
-                  if (currentOrganization) {
-                    setCurrentOrganization({
-                      ...currentOrganization,
-                      generationsUsedThisMonth: newOrgUsage,
-                    });
-                  }
-                }}
-                onRequireUpgrade={() => {
-                  setUpgradeReason('upgrade_click');
-                  setUpgradeModalOpen(true);
-                }}
-                onEditProfile={() => setOnboardingOpen(true)}
-                onViewProfile={() => {
-                  setAccountTabRequest({ tab: 'profile', key: Date.now() });
-                  setActiveView('account');
-                }}
-                onSavedToLibrary={() => {}}
-                onToolCompleted={handleToolCompleted}
-              />
-            )}
+              {activeView === 'tools' &&
+                (onboardingOpen ? (
+                  <div className="max-w-3xl mx-auto py-4 animate-in fade-in duration-200">
+                    <OrganizationProfileForm
+                      user={currentUser}
+                      organization={currentOrganization}
+                      inviteOnlyMode={platformSettings.inviteOnlyMode}
+                      mode="onboarding"
+                      onCancel={() => setOnboardingOpen(false)}
+                      onComplete={(updatedUser) => {
+                        setCurrentUser(updatedUser);
+                        const cachedOrg = dataService.getCachedOrganization();
+                        if (cachedOrg) setCurrentOrganization(cachedOrg);
+                        setOnboardingOpen(false);
+                      }}
+                    />
+                  </div>
+                ) : (
+                  <MarketingStudio
+                    user={currentUser}
+                    organization={currentOrganization}
+                    inviteOnlyMode={platformSettings.inviteOnlyMode}
+                    initialToolLaunch={pendingToolLaunch}
+                    onClearInitialToolLaunch={() => setPendingToolLaunch(null)}
+                    onUsageUpdated={(newOrgUsage, newMemberUsage) => {
+                      if (currentUser) {
+                        setCurrentUser({
+                          ...currentUser,
+                          generationsUsedThisMonth:
+                            typeof newMemberUsage === 'number'
+                              ? newMemberUsage
+                              : (currentUser.generationsUsedThisMonth || 0) + 1,
+                          totalGenerations: (currentUser.totalGenerations ?? currentUser.generationsUsedThisMonth ?? 0) + 1,
+                        });
+                      }
+                      if (currentOrganization) {
+                        setCurrentOrganization({
+                          ...currentOrganization,
+                          generationsUsedThisMonth: newOrgUsage,
+                        });
+                      }
+                    }}
+                    onRequireUpgrade={() => {
+                      if (platformSettings.inviteOnlyMode) return;
+                      setUpgradeReason('upgrade_click');
+                      setUpgradeModalOpen(true);
+                    }}
+                    onEditProfile={() => {
+                      setAccountTabRequest({ tab: 'profile', edit: true, key: Date.now() });
+                      setActiveView('account');
+                    }}
+                    onViewProfile={() => {
+                      setAccountTabRequest({ tab: 'profile', key: Date.now() });
+                      setActiveView('account');
+                    }}
+                    onSavedToLibrary={() => {}}
+                    onToolCompleted={handleToolCompleted}
+                  />
+                ))}
 
             {activeView === 'library' && (
               <LibraryView
@@ -354,10 +382,10 @@ export default function App() {
                 requestedTab={accountTabRequest}
                 inviteOnlyMode={platformSettings.inviteOnlyMode}
                 onOpenUpgrade={() => {
+                  if (platformSettings.inviteOnlyMode) return;
                   setUpgradeReason('upgrade_click');
                   setUpgradeModalOpen(true);
                 }}
-                onEditProfile={() => setOnboardingOpen(true)}
                 onViewReceipt={(inv) => setActiveReceipt(inv)}
                 onUserUpdated={(u) => setCurrentUser(u)}
                 onOrganizationUpdated={(org) => setCurrentOrganization(org)}
@@ -508,24 +536,8 @@ export default function App() {
       {/* =====================================================================
        * MODALS & OVERLAYS
        * ===================================================================== */}
-      {/* Onboarding / Profile Setup Modal */}
-      {currentUser && (
-        <OnboardingModal
-          user={currentUser}
-          isOpen={onboardingOpen}
-          isEditing={!!currentUser.organizationProfile}
-          onCancel={() => setOnboardingOpen(false)}
-          onComplete={(updatedUser) => {
-            setCurrentUser(updatedUser);
-            const cachedOrg = dataService.getCachedOrganization();
-            if (cachedOrg) setCurrentOrganization(cachedOrg);
-            setOnboardingOpen(false);
-          }}
-        />
-      )}
-
       {/* Upgrade Modal */}
-      {currentUser && (
+      {currentUser && !platformSettings.inviteOnlyMode && (
         <UpgradeModal
           user={currentUser}
           inviteOnlyMode={platformSettings.inviteOnlyMode}

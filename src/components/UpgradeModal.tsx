@@ -20,7 +20,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
   onSelectPlan,
   reason = 'upgrade_click',
 }) => {
-  if (!isOpen) return null;
+  if (!isOpen || inviteOnlyMode) return null;
 
   const plans = billingService.getPlans().filter((p) => p.id !== 'complimentary');
   const isNonprofit = user.organizationProfile?.type === 'Nonprofit';

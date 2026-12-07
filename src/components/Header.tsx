@@ -26,6 +26,7 @@ interface HeaderProps {
   currentOrganization?: Organization | null;
   teams?: TeamSummary[];
   pendingTeamInvites?: TeamInvite[];
+  inviteOnlyMode?: boolean;
   activeView: 'tools' | 'library' | 'history' | 'account' | 'admin';
   onChangeView: (view: 'tools' | 'library' | 'history' | 'account' | 'admin') => void;
   onOpenSignIn: () => void;
@@ -43,6 +44,7 @@ export const Header: React.FC<HeaderProps> = ({
   currentOrganization,
   teams = [],
   pendingTeamInvites = [],
+  inviteOnlyMode = false,
   activeView,
   onChangeView,
   onOpenSignIn,
@@ -246,7 +248,7 @@ export const Header: React.FC<HeaderProps> = ({
                         }}
                         className="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-50 font-medium flex items-center justify-between cursor-pointer"
                       >
-                        <span>Subscription &amp; Usage</span>
+                        <span>{inviteOnlyMode ? 'Usage & Quota' : 'Subscription & Usage'}</span>
                         <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
                           {activePlanId}
                         </span>
@@ -653,8 +655,12 @@ export const Header: React.FC<HeaderProps> = ({
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
               }`}
             >
-              <CreditCard className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span>Account &amp; Billing</span>
+              {inviteOnlyMode ? (
+                <Settings className="w-4 h-4 text-emerald-600 shrink-0" />
+              ) : (
+                <CreditCard className="w-4 h-4 text-emerald-600 shrink-0" />
+              )}
+              <span>{inviteOnlyMode ? 'Account' : 'Account & Billing'}</span>
             </button>
 
             {isAdminRole && (
@@ -709,7 +715,7 @@ export const Header: React.FC<HeaderProps> = ({
             onClick={() => onChangeView('account')}
             className={`px-2 py-1 rounded-lg ${activeView === 'account' ? 'bg-white shadow-xs text-emerald-600' : 'text-slate-600'}`}
           >
-            Billing
+            {inviteOnlyMode ? 'Account' : 'Billing'}
           </button>
           {isAdminRole && (
             <button

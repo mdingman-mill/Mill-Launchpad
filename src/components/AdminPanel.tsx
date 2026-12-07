@@ -154,6 +154,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     setPlatformSettings((prev) => ({ ...prev, inviteOnlyMode }));
   }, [inviteOnlyMode]);
 
+  useEffect(() => {
+    if (platformSettings.inviteOnlyMode && activeTab === 'billing') {
+      setActiveTab('dashboard');
+    }
+  }, [platformSettings.inviteOnlyMode, activeTab]);
+
   const notify = (msg: string) => {
     setAdminNotification(msg);
     setTimeout(() => setAdminNotification(null), 3500);
@@ -741,15 +747,23 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       ],
     },
     {
-      groupLabel: 'Billing & Access',
+      groupLabel: platformSettings.inviteOnlyMode ? 'Access & Quotas' : 'Billing & Access',
       items: [
+        ...(!platformSettings.inviteOnlyMode
+          ? [
+              {
+                key: 'billing' as AdminTabKey,
+                label: 'Billing & Invoices',
+                icon: CreditCard,
+                meta: invoices.length > 0 ? String(invoices.length) : undefined,
+              },
+            ]
+          : []),
         {
-          key: 'billing',
-          label: 'Billing & Invoices',
-          icon: CreditCard,
-          meta: invoices.length > 0 ? String(invoices.length) : undefined,
+          key: 'plans',
+          label: platformSettings.inviteOnlyMode ? 'Quota Limits' : 'Plans & Limits',
+          icon: Sliders,
         },
-        { key: 'plans', label: 'Plans & Limits', icon: Sliders },
         { key: 'access', label: 'Access Control', icon: ShieldCheck },
       ],
     },
@@ -1089,7 +1103,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               {/* By Plan */}
               <div>
                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-2">
-                  Distribution by Subscription Plan
+                  {platformSettings.inviteOnlyMode
+                    ? 'Distribution by Access Tier'
+                    : 'Distribution by Subscription Plan'}
                 </span>
                 <div className="space-y-2 text-xs">
                   <div className="flex items-center justify-between">
@@ -1099,31 +1115,50 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
                     <div
                       className="bg-slate-400 h-full rounded-full"
-                      style={{ width: `${(usersByPlan.free / totalUsersCount) * 100}%` }}
+                      style={{ width: `${totalUsersCount > 0 ? (usersByPlan.free / totalUsersCount) * 100 : 0}%` }}
                     />
                   </div>
 
-                  <div className="flex items-center justify-between pt-1">
-                    <span className="font-medium text-rose-700">Pro Growth ($49/mo)</span>
-                    <span className="font-mono font-bold text-slate-900">{usersByPlan.pro} orgs</span>
-                  </div>
-                  <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
-                    <div
-                      className="bg-rose-500 h-full rounded-full"
-                      style={{ width: `${(usersByPlan.pro / totalUsersCount) * 100}%` }}
-                    />
-                  </div>
+                  {platformSettings.inviteOnlyMode ? (
+                    <>
+                      <div className="flex items-center justify-between pt-1">
+                        <span className="font-medium text-rose-700">Complimentary Launchpad</span>
+                        <span className="font-mono font-bold text-slate-900">{usersByPlan.complimentary} orgs</span>
+                      </div>
+                      <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                        <div
+                          className="bg-rose-500 h-full rounded-full"
+                          style={{
+                            width: `${totalUsersCount > 0 ? (usersByPlan.complimentary / totalUsersCount) * 100 : 0}%`,
+                          }}
+                        />
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="flex items-center justify-between pt-1">
+                        <span className="font-medium text-rose-700">Pro Growth ($49/mo)</span>
+                        <span className="font-mono font-bold text-slate-900">{usersByPlan.pro} orgs</span>
+                      </div>
+                      <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                        <div
+                          className="bg-rose-500 h-full rounded-full"
+                          style={{ width: `${totalUsersCount > 0 ? (usersByPlan.pro / totalUsersCount) * 100 : 0}%` }}
+                        />
+                      </div>
 
-                  <div className="flex items-center justify-between pt-1">
-                    <span className="font-medium text-purple-700">Agency Team ($149/mo)</span>
-                    <span className="font-mono font-bold text-slate-900">{usersByPlan.team} orgs</span>
-                  </div>
-                  <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
-                    <div
-                      className="bg-purple-600 h-full rounded-full"
-                      style={{ width: `${(usersByPlan.team / totalUsersCount) * 100}%` }}
-                    />
-                  </div>
+                      <div className="flex items-center justify-between pt-1">
+                        <span className="font-medium text-purple-700">Agency Team ($149/mo)</span>
+                        <span className="font-mono font-bold text-slate-900">{usersByPlan.team} orgs</span>
+                      </div>
+                      <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                        <div
+                          className="bg-purple-600 h-full rounded-full"
+                          style={{ width: `${totalUsersCount > 0 ? (usersByPlan.team / totalUsersCount) * 100 : 0}%` }}
+                        />
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -1136,7 +1171,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
                     <span className="text-xl font-extrabold text-emerald-800">{usersByOrgType.nonprofit}</span>
                     <p className="text-[11px] font-bold text-emerald-900 mt-0.5">Nonprofits</p>
-                    <p className="text-[10px] text-emerald-700">25% discount eligible</p>
+                    <p className="text-[10px] text-emerald-700">
+                      {platformSettings.inviteOnlyMode ? '501(c)(3) mission focus' : '25% discount eligible'}
+                    </p>
                   </div>
                   <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200">
                     <span className="text-xl font-extrabold text-indigo-800">{usersByOrgType.startup}</span>
@@ -1191,10 +1228,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 onChange={(e) => setUserPlanFilter(e.target.value)}
                 className="py-1.5 px-2.5 rounded-xl border border-slate-200 bg-slate-50 text-slate-700 font-medium"
               >
-                <option value="all">All Plans</option>
+                <option value="all">{platformSettings.inviteOnlyMode ? 'All Tiers' : 'All Plans'}</option>
                 <option value="free">Free Starter</option>
-                <option value="pro">Pro Growth</option>
-                <option value="team">Agency Team</option>
+                {!platformSettings.inviteOnlyMode && <option value="pro">Pro Growth</option>}
+                {!platformSettings.inviteOnlyMode && <option value="team">Agency Team</option>}
                 <option value="complimentary">Complimentary</option>
               </select>
 
@@ -1588,40 +1625,34 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-bold text-slate-800 uppercase tracking-wide text-[10px]">
-                    Subscription Plan & Quota
+                    {platformSettings.inviteOnlyMode ? 'Access Tier & Quota' : 'Subscription Plan & Quota'}
                   </span>
-                  {platformSettings.inviteOnlyMode && (
-                    <span className="text-[10px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md">
-                      Paid plans disabled in Invite-Only Mode
-                    </span>
-                  )}
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {(['free', 'pro', 'team', 'complimentary'] as const).map((pId) => {
-                    const isPaidDisabled = platformSettings.inviteOnlyMode && (pId === 'pro' || pId === 'team');
+                <div
+                  className={`grid gap-2 ${
+                    platformSettings.inviteOnlyMode ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-4'
+                  }`}
+                >
+                  {(platformSettings.inviteOnlyMode
+                    ? (['free', 'complimentary'] as const)
+                    : (['free', 'pro', 'team', 'complimentary'] as const)
+                  ).map((pId) => {
+                    const matchedPlan = plans.find((p) => p.id === pId);
+                    const limitNum =
+                      matchedPlan?.generationLimit ??
+                      (pId === 'free' ? 50 : pId === 'pro' ? 500 : 2000);
                     return (
                       <button
                         key={pId}
-                        disabled={isPaidDisabled}
                         onClick={() => handleUpdateUserPlan(selectedUserDetail.id, pId)}
-                        className={`p-2.5 rounded-xl border text-center transition-all ${
-                          isPaidDisabled
-                            ? 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed opacity-70'
-                            : selectedUserDetail.planId === pId
+                        className={`p-2.5 rounded-xl border text-center transition-all cursor-pointer ${
+                          selectedUserDetail.planId === pId
                             ? 'border-rose-600 bg-rose-50 text-rose-900 font-bold ring-1 ring-rose-600'
                             : 'border-slate-200 text-slate-600 hover:bg-slate-50'
                         }`}
                       >
                         <div className="capitalize truncate text-[11px] font-bold">{pId}</div>
-                        <div className="text-[10px] text-slate-400">
-                          {isPaidDisabled
-                            ? 'Disabled'
-                            : pId === 'free'
-                            ? '50/mo'
-                            : pId === 'pro'
-                            ? '500/mo'
-                            : '2000/mo'}
-                        </div>
+                        <div className="text-[10px] text-slate-400">{limitNum}/mo</div>
                       </button>
                     );
                   })}
@@ -1655,28 +1686,30 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               </div>
 
               {/* Nonprofit Discount & Moderation */}
-              <div className="grid grid-cols-2 gap-3 pt-2">
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-                  <span className="font-bold text-slate-800 text-[11px] block">Nonprofit 25% Discount</span>
-                  <p className="text-[10px] text-slate-500">
-                    Status: {selectedUserDetail.nonprofitDiscountApproved ? 'APPROVED' : 'PENDING / REVOKED'}
-                  </p>
-                  <button
-                    onClick={() =>
-                      handleToggleNonprofitDiscount(
-                        selectedUserDetail.id,
+              <div className={`grid gap-3 pt-2 ${platformSettings.inviteOnlyMode ? 'grid-cols-1' : 'grid-cols-2'}`}>
+                {!platformSettings.inviteOnlyMode && (
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                    <span className="font-bold text-slate-800 text-[11px] block">Nonprofit 25% Discount</span>
+                    <p className="text-[10px] text-slate-500">
+                      Status: {selectedUserDetail.nonprofitDiscountApproved ? 'APPROVED' : 'PENDING / REVOKED'}
+                    </p>
+                    <button
+                      onClick={() =>
+                        handleToggleNonprofitDiscount(
+                          selectedUserDetail.id,
+                          selectedUserDetail.nonprofitDiscountApproved
+                        )
+                      }
+                      className={`w-full py-1.5 rounded-lg text-xs font-bold ${
                         selectedUserDetail.nonprofitDiscountApproved
-                      )
-                    }
-                    className={`w-full py-1.5 rounded-lg text-xs font-bold ${
-                      selectedUserDetail.nonprofitDiscountApproved
-                        ? 'bg-amber-100 text-amber-800 hover:bg-amber-200'
-                        : 'bg-emerald-600 text-white hover:bg-emerald-700'
-                    }`}
-                  >
-                    {selectedUserDetail.nonprofitDiscountApproved ? 'Revoke Discount' : 'Approve 25% Discount'}
-                  </button>
-                </div>
+                          ? 'bg-amber-100 text-amber-800 hover:bg-amber-200'
+                          : 'bg-emerald-600 text-white hover:bg-emerald-700'
+                      }`}
+                    >
+                      {selectedUserDetail.nonprofitDiscountApproved ? 'Revoke Discount' : 'Approve 25% Discount'}
+                    </button>
+                  </div>
+                )}
 
                 <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
                   <span className="font-bold text-slate-800 text-[11px] block">Account Status</span>
@@ -2104,7 +2137,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       {/* =====================================================================
        * TAB 3: BILLING & SUBSCRIPTIONS
        * ===================================================================== */}
-      {activeTab === 'billing' && (
+      {activeTab === 'billing' && !platformSettings.inviteOnlyMode && (
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden space-y-4 p-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
             <div>
@@ -2358,7 +2391,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="text-sm font-bold text-slate-900">Dynamic Plan Limits & Pricing</h3>
+                <h3 className="text-sm font-bold text-slate-900">
+                  {platformSettings.inviteOnlyMode ? 'Quota Limits' : 'Dynamic Plan Limits & Pricing'}
+                </h3>
                 {hasUnsavedPlanChanges && (
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-200">
                     Unsaved Changes
@@ -2366,7 +2401,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 )}
               </div>
               <p className="text-xs text-slate-500">
-                Modify tier prices and monthly generation quotas on the fly, then save to persist across the platform.
+                {platformSettings.inviteOnlyMode
+                  ? 'Modify monthly generation quotas for active tiers, then save to persist across the platform.'
+                  : 'Modify tier prices and monthly generation quotas on the fly, then save to persist across the platform.'}
               </p>
             </div>
 
@@ -2398,15 +2435,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             )}
           </div>
 
-          {platformSettings.inviteOnlyMode && (
-            <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center gap-2">
-              <Lock className="w-4 h-4 text-amber-600 shrink-0" />
-              <span>
-                <strong>Invite-Only Mode Active:</strong> Paid plans (Pro Growth &amp; Agency Team) are disabled across the platform.
-              </span>
-            </div>
-          )}
-
           {plansError && (
             <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center gap-2">
               <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
@@ -2414,9 +2442,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </div>
           )}
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
-            {plans.map((p) => {
-              const isPaidPlanDisabled = platformSettings.inviteOnlyMode && (p.id === 'pro' || p.id === 'team');
+          <div
+            className={`grid grid-cols-1 gap-5 ${
+              platformSettings.inviteOnlyMode ? 'md:grid-cols-2' : 'md:grid-cols-2 lg:grid-cols-4'
+            }`}
+          >
+            {plans
+              .filter((p) => !platformSettings.inviteOnlyMode || (p.id !== 'pro' && p.id !== 'team'))
+              .map((p) => {
               const draft = planDrafts[p.id] || {
                 price: String(p.price),
                 generationLimit: String(p.generationLimit),
@@ -2430,43 +2463,34 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               return (
                 <div
                   key={p.id}
-                  className={`p-5 rounded-2xl border space-y-4 ${
-                    isPaidPlanDisabled
-                      ? 'border-slate-200 bg-slate-100/70 opacity-75'
-                      : 'border-slate-200 bg-slate-50/50'
-                  }`}
+                  className="p-5 rounded-2xl border border-slate-200 bg-slate-50/50 space-y-4"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <h4 className="font-bold text-slate-900 text-sm">{p.name}</h4>
-                    <div className="flex items-center gap-1.5">
-                      {isPaidPlanDisabled && (
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-200">
-                          Disabled
-                        </span>
-                      )}
-                      <span className="text-[10px] uppercase font-mono px-2 py-0.5 rounded bg-slate-200 text-slate-700">
-                        {p.id}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                      Standard Monthly Price ($ USD)
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      disabled={isPaidPlanDisabled || isReadOnlySupport}
-                      value={draft.price}
-                      onChange={(e) => handlePlanDraftChange(p.id, 'price', e.target.value)}
-                      className="w-full px-3 py-1.5 text-xs font-mono font-bold rounded-lg border border-slate-300 bg-white disabled:bg-slate-100 disabled:text-slate-400 focus:outline-none focus:ring-2 focus:ring-rose-500"
-                    />
-                    <span className="text-[10px] text-slate-400 mt-0.5 block">
-                      Nonprofit 25% discount price: ${previewNonprofitPrice}
+                    <span className="text-[10px] uppercase font-mono px-2 py-0.5 rounded bg-slate-200 text-slate-700">
+                      {p.id}
                     </span>
                   </div>
+
+                  {!platformSettings.inviteOnlyMode && (
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                        Standard Monthly Price ($ USD)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        disabled={isReadOnlySupport}
+                        value={draft.price}
+                        onChange={(e) => handlePlanDraftChange(p.id, 'price', e.target.value)}
+                        className="w-full px-3 py-1.5 text-xs font-mono font-bold rounded-lg border border-slate-300 bg-white disabled:bg-slate-100 disabled:text-slate-400 focus:outline-none focus:ring-2 focus:ring-rose-500"
+                      />
+                      <span className="text-[10px] text-slate-400 mt-0.5 block">
+                        Nonprofit 25% discount price: ${previewNonprofitPrice}
+                      </span>
+                    </div>
+                  )}
 
                   <div>
                     <label className="block text-[11px] font-bold text-slate-600 mb-1">
@@ -2476,7 +2500,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       type="number"
                       min="1"
                       step="1"
-                      disabled={isPaidPlanDisabled || isReadOnlySupport}
+                      disabled={isReadOnlySupport}
                       value={draft.generationLimit}
                       onChange={(e) => handlePlanDraftChange(p.id, 'generationLimit', e.target.value)}
                       className="w-full px-3 py-1.5 text-xs font-mono font-bold rounded-lg border border-slate-300 bg-white disabled:bg-slate-100 disabled:text-slate-400 focus:outline-none focus:ring-2 focus:ring-rose-500"
