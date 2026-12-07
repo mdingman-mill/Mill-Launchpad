@@ -401,11 +401,12 @@ export const AccountBillingView: React.FC<AccountBillingViewProps> = ({
   const effectivePlanId = activeWorkspaceOrg?.planId || user.planId;
   const plan = billingService.getPlanById(effectivePlanId);
   const inspectedPlan = billingService.getPlanById(inspectedOrg?.planId || effectivePlanId);
+  const isUnlimited = user.role === 'super_admin' || Boolean(activeWorkspaceOrg?.unlimitedGenerations);
   const bonusGenerations = activeWorkspaceOrg?.bonusGenerations ?? user.bonusGenerations ?? 0;
   const maxLimit = (plan?.generationLimit || 50) + bonusGenerations;
   const currentUsage = activeWorkspaceOrg?.generationsUsedThisMonth ?? user.generationsUsedThisMonth ?? 0;
   const billingResetDate = activeWorkspaceOrg?.billingResetDate || user.billingResetDate;
-  const usagePercentage = Math.min(Math.round((currentUsage / maxLimit) * 100), 100);
+  const usagePercentage = isUnlimited ? 0 : Math.min(Math.round((currentUsage / maxLimit) * 100), 100);
 
   const seatLimit = inspectedOrg?.seatLimit ?? (effectivePlanId === 'team' || effectivePlanId === 'complimentary' ? 5 : 1);
   const seatsUsed = members.length + pendingTeamInvites.length;
@@ -498,6 +499,7 @@ export const AccountBillingView: React.FC<AccountBillingViewProps> = ({
           current: currentUsage,
           max: maxLimit,
           percentage: usagePercentage,
+          unlimited: isUnlimited,
         },
       });
 
@@ -1155,6 +1157,11 @@ export const AccountBillingView: React.FC<AccountBillingViewProps> = ({
                       <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200 uppercase">
                         {isActiveWorkspaceOwner ? 'Org Owner' : 'Org Member'}
                       </span>
+                      {isUnlimited && (
+                        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 uppercase">
+                          Unlimited Quota
+                        </span>
+                      )}
                       {hasDiscount && !inviteOnlyMode && (
                         <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
                           Nonprofit 25% Off Active
@@ -1164,7 +1171,7 @@ export const AccountBillingView: React.FC<AccountBillingViewProps> = ({
                     <p className="text-xs text-slate-500 mt-1">{plan?.description}</p>
                   </div>
 
-                  {!inviteOnlyMode && (
+                  {!inviteOnlyMode && !isUnlimited && (
                     <div className="flex items-center gap-2">
                       <span className="px-3.5 py-1.5 rounded-xl bg-slate-100 text-slate-600 text-xs font-bold border border-slate-200">
                         Paid plans coming soon
@@ -1185,27 +1192,35 @@ export const AccountBillingView: React.FC<AccountBillingViewProps> = ({
                   </span>
                 </span>
                 <span className="font-mono tabular-nums">
-                  {currentUsage} of {maxLimit} used ({usagePercentage}%)
+                  {isUnlimited
+                    ? `${currentUsage} used · Unlimited`
+                    : `${currentUsage} of ${maxLimit} used (${usagePercentage}%)`}
                 </span>
               </div>
 
-              <div className="w-full h-3 bg-slate-200 rounded-full overflow-hidden">
-                <div
-                  className={`h-full transition-all duration-500 ${
-                    currentUsage >= maxLimit
-                      ? 'bg-rose-600'
-                      : currentUsage >= maxLimit * 0.8
-                      ? 'bg-amber-500'
-                      : 'bg-emerald-500'
-                  }`}
-                  style={{ width: `${usagePercentage}%` }}
-                />
-              </div>
+              {isUnlimited ? (
+                <div className="w-full h-3 bg-emerald-100 rounded-full overflow-hidden">
+                  <div className="h-full w-full bg-emerald-500 rounded-full" />
+                </div>
+              ) : (
+                <div className="w-full h-3 bg-slate-200 rounded-full overflow-hidden">
+                  <div
+                    className={`h-full transition-all duration-500 ${
+                      currentUsage >= maxLimit
+                        ? 'bg-rose-600'
+                        : currentUsage >= maxLimit * 0.8
+                        ? 'bg-amber-500'
+                        : 'bg-emerald-500'
+                    }`}
+                    style={{ width: `${usagePercentage}%` }}
+                  />
+                </div>
+              )}
 
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
                 <span>
-                  Base limit: {plan?.generationLimit}/mo
-                  {bonusGenerations > 0 && ` • Bonus: +${bonusGenerations}`}
+                  {isUnlimited ? 'Quota: Unlimited' : `Base limit: ${plan?.generationLimit}/mo`}
+                  {!isUnlimited && bonusGenerations > 0 && ` • Bonus: +${bonusGenerations}`}
                   {` • Your personal usage: ${user.generationsUsedThisMonth || 0}`}
                   {` • Seats: ${seatsUsed}/${seatLimit}`}
                 </span>
@@ -1492,7 +1507,10 @@ export const AccountBillingView: React.FC<AccountBillingViewProps> = ({
                           Seats: {team.seatsUsed}/{team.seatLimit}
                         </span>
                         <span>·</span>
-                        <span>Usage: {team.generationsUsedThisMonth} this month</span>
+                        <span>
+                          Usage: {team.generationsUsedThisMonth} this month
+                          {(user.role === 'super_admin' || team.unlimitedGenerations) ? ' · Unlimited' : ''}
+                        </span>
                       </div>
                     </div>
 
@@ -1970,7 +1988,7 @@ export const AccountBillingView: React.FC<AccountBillingViewProps> = ({
                   Billing & Subscriptions
                 </span>
                 <p className="font-bold text-slate-900 text-sm mt-0.5">
-                  {plan?.name || 'Free Starter'} ({plan?.generationLimit || 50} generations/month)
+                  {plan?.name || 'Free Starter'} ({isUnlimited ? 'Unlimited generations' : `${plan?.generationLimit || 50} generations/month`})
                 </p>
                 <p className="text-xs text-slate-500">
                   {inviteOnlyMode
@@ -2061,6 +2079,11 @@ export const AccountBillingView: React.FC<AccountBillingViewProps> = ({
                   <span className="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase bg-slate-100 text-slate-700 border border-slate-200">
                     {inspectedPlan?.name || inspectedOrg?.planId || effectivePlanId}
                   </span>
+                  {(user.role === 'super_admin' || inspectedOrg?.unlimitedGenerations) && (
+                    <span className="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase bg-emerald-50 text-emerald-800 border border-emerald-200">
+                      Unlimited Quota
+                    </span>
+                  )}
                   {managedTeamId && managedTeamId !== (user.organizationId || `org_${user.id}`) && (
                     <button
                       type="button"

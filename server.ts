@@ -325,6 +325,51 @@ function computeUserOrganizationIds(uid: string, rawOrgIds: unknown, extraOrgId?
   return [personalOrgId, ...Array.from(set).filter((id) => id !== personalOrgId)];
 }
 
+function isUserRecordSuperAdmin(userData: any): boolean {
+  if (!userData) return false;
+  if (userData.role === 'super_admin') return true;
+  const email = typeof userData.email === 'string' ? userData.email.trim().toLowerCase() : '';
+  return Boolean(email && SUPER_ADMIN_EMAILS.includes(email));
+}
+
+async function getSuperAdminUidSet(): Promise<Set<string>> {
+  const set = new Set<string>();
+  try {
+    const adminsSnap = await adminDb.collection('admins').get();
+    adminsSnap.forEach((docSnap) => set.add(docSnap.id));
+  } catch {
+    // Fallback checks owner user doc when needed
+  }
+  return set;
+}
+
+async function isOrganizationUnlimitedForOwner(
+  ownerId: unknown,
+  superAdminUids?: Set<string>
+): Promise<boolean> {
+  if (!isValidFirestoreId(ownerId)) return false;
+  if (superAdminUids && superAdminUids.has(ownerId)) return true;
+  try {
+    const [ownerAdminSnap, ownerUserSnap] = await Promise.all([
+      adminDb.collection('admins').doc(ownerId).get().catch(() => null),
+      adminDb.collection('users').doc(ownerId).get().catch(() => null),
+    ]);
+    if (ownerAdminSnap && ownerAdminSnap.exists) return true;
+    if (ownerUserSnap && ownerUserSnap.exists && isUserRecordSuperAdmin(ownerUserSnap.data())) {
+      return true;
+    }
+  } catch {
+    // Ignore lookup failure
+  }
+  return false;
+}
+
+async function withOrganizationUnlimitedFlag(org: any, superAdminUids?: Set<string>): Promise<any> {
+  if (!org) return org;
+  const unlimitedGenerations = await isOrganizationUnlimitedForOwner(org.ownerId, superAdminUids);
+  return { ...org, unlimitedGenerations };
+}
+
 function normalizeOrganizationRecord(orgId: string, data: any): any {
   const planId = data?.planId || 'free';
   const rawMembers = Array.isArray(data?.memberIds) ? data.memberIds : [];
@@ -345,6 +390,7 @@ function normalizeOrganizationRecord(orgId: string, data: any): any {
     generationsUsedThisMonth: Number(data?.generationsUsedThisMonth || 0),
     bonusGenerations: Number(data?.bonusGenerations || 0),
     billingResetDate: data?.billingResetDate || getNextMonthFirstDay(),
+    ...(typeof data?.unlimitedGenerations === 'boolean' ? { unlimitedGenerations: data.unlimitedGenerations } : {}),
     ...(data?.type ? { type: data.type } : {}),
     ...(data?.whatTheyDo ? { whatTheyDo: data.whatTheyDo } : {}),
     ...(data?.targetAudience ? { targetAudience: data.targetAudience } : {}),
@@ -529,9 +575,13 @@ async function getTeamSummariesAndInvitesForUser(
 }> {
   const personalOrgId = `org_${uid}`;
   const candidateIds = computeUserOrganizationIds(uid, userData?.organizationIds, userData?.organizationId);
-  const orgSnaps = await Promise.all(
-    candidateIds.map((id) => adminDb.collection('organizations').doc(id).get().catch(() => null))
-  );
+  const [orgSnaps, superAdminUids] = await Promise.all([
+    Promise.all(candidateIds.map((id) => adminDb.collection('organizations').doc(id).get().catch(() => null))),
+    getSuperAdminUidSet(),
+  ]);
+  if (isUserRecordSuperAdmin(userData)) {
+    superAdminUids.add(uid);
+  }
 
   const validOrgIds: string[] = [];
   const teams: any[] = [];
@@ -564,6 +614,8 @@ async function getTeamSummariesAndInvitesForUser(
         // Ignore invite subcollection read errors
       }
 
+      const unlimitedGenerations = await isOrganizationUnlimitedForOwner(normalized.ownerId, superAdminUids);
+
       teams.push({
         id: normalized.id,
         name: normalized.name,
@@ -576,6 +628,7 @@ async function getTeamSummariesAndInvitesForUser(
         isPersonal: id === personalOrgId,
         generationsUsedThisMonth: normalized.generationsUsedThisMonth,
         bonusGenerations: normalized.bonusGenerations || 0,
+        unlimitedGenerations,
       });
     })
   );
@@ -1188,6 +1241,8 @@ export async function handleAuthSync(authHeader?: string | null): Promise<{ stat
       await adminDb.collection('admins').doc(verified.uid).delete().catch(() => {});
     }
 
+    orgData = await withOrganizationUnlimitedFlag(orgData);
+
     return {
       status: 200,
       data: {
@@ -1590,7 +1645,9 @@ export async function handleAcceptInvite(
     await logServerAudit('PLAN_CHANGED', `Organization ${targetOrgId} plan changed to complimentary for ${userEmail} via invite ${inviteId}`, verified, verified.uid);
 
     const [finalUserSnap, finalOrgSnap] = await Promise.all([userRef.get(), orgRef.get()]);
-    const finalOrg = finalOrgSnap.exists ? normalizeOrganizationRecord(targetOrgId, finalOrgSnap.data()) : null;
+    const finalOrg = finalOrgSnap.exists
+      ? await withOrganizationUnlimitedFlag(normalizeOrganizationRecord(targetOrgId, finalOrgSnap.data()))
+      : null;
     return { status: 200, data: { success: true, user: finalUserSnap.data(), organization: finalOrg } };
   } catch (err: any) {
     return { status: err.status || 500, data: { error: err.message } };
@@ -2053,11 +2110,13 @@ export async function handleSwitchTeam(
       );
     }
 
+    const orgWithFlag = await withOrganizationUnlimitedFlag(orgData);
+
     return {
       status: 200,
       data: {
         user: updatedUserSnap.data(),
-        organization: orgData,
+        organization: orgWithFlag,
         teams: teamsInfo.teams,
         pendingTeamInvites: teamsInfo.pendingInvites,
       },
@@ -2152,11 +2211,13 @@ export async function handleCreateTeam(
       }),
     ]);
 
+    const createdOrg = await withOrganizationUnlimitedFlag(normalizeOrganizationRecord(teamId, newOrg));
+
     return {
       status: 200,
       data: {
         user: updatedUserSnap.data(),
-        organization: normalizeOrganizationRecord(teamId, newOrg),
+        organization: createdOrg,
         teams: teamsInfo.teams,
         pendingTeamInvites: teamsInfo.pendingInvites,
       },
@@ -2234,7 +2295,9 @@ export async function handleRenameTeam(
       verified.uid
     );
 
-    const updatedOrg = normalizeOrganizationRecord(orgId, { ...rawOrg, name: cleanName, updatedAt: now });
+    const updatedOrg = await withOrganizationUnlimitedFlag(
+      normalizeOrganizationRecord(orgId, { ...rawOrg, name: cleanName, updatedAt: now })
+    );
     return { status: 200, data: { organization: updatedOrg } };
   } catch (err: any) {
     return { status: err.status || 500, data: { error: err.message } };
@@ -2321,9 +2384,11 @@ export async function handleDeleteTeam(
     ]);
     const finalUser = updatedUserSnap.data();
     const activeOrgId = isValidFirestoreId(finalUser?.organizationId) ? finalUser!.organizationId : `org_${verified.uid}`;
-    const activeOrg = personalOrgSnap.exists
-      ? normalizeOrganizationRecord(activeOrgId, personalOrgSnap.data())
-      : await ensurePersonalWorkspace(verified.uid, finalUser, now);
+    const activeOrg = await withOrganizationUnlimitedFlag(
+      personalOrgSnap.exists
+        ? normalizeOrganizationRecord(activeOrgId, personalOrgSnap.data())
+        : await ensurePersonalWorkspace(verified.uid, finalUser, now)
+    );
     const teamsInfo = await getTeamSummariesAndInvitesForUser(
       verified.uid,
       verified.email,
@@ -2404,10 +2469,12 @@ export async function handleGetTeam(
       return (a.name || '').localeCompare(b.name || '');
     });
 
+    const orgWithFlag = await withOrganizationUnlimitedFlag(org);
+
     return {
       status: 200,
       data: {
-        organization: org,
+        organization: orgWithFlag,
         members,
         invites: seatStats.invites,
       },
@@ -2663,12 +2730,14 @@ export async function handleAcceptTeamInvite(
       updatedUserSnap.data()
     );
 
+    const acceptedOrg = await withOrganizationUnlimitedFlag(txResult.organization);
+
     return {
       status: 200,
       data: {
         success: true,
         user: updatedUserSnap.data(),
-        organization: txResult.organization,
+        organization: acceptedOrg,
         teams: teamsInfo.teams,
         pendingTeamInvites: teamsInfo.pendingInvites,
       },
@@ -3060,12 +3129,14 @@ export async function handleLeaveTeam(
       }),
     ]);
 
+    const activeOrgWithFlag = await withOrganizationUnlimitedFlag(activeOrg);
+
     return {
       status: 200,
       data: {
         success: true,
         user: updatedUserSnap.data(),
-        organization: activeOrg,
+        organization: activeOrgWithFlag,
         teams: teamsInfo.teams,
         pendingTeamInvites: teamsInfo.pendingInvites,
       },
@@ -3084,10 +3155,11 @@ export async function handleAdminGetOrganizations(authHeader?: string | null): P
   try {
     await requireSuperAdmin(authHeader);
 
-    const [orgsSnap, usersSnap, pendingInvitesSnap] = await Promise.all([
+    const [orgsSnap, usersSnap, pendingInvitesSnap, superAdminUids] = await Promise.all([
       adminDb.collection('organizations').get(),
       adminDb.collection('users').get(),
       adminDb.collection('teamInvites').where('status', '==', 'pending').get(),
+      getSuperAdminUidSet(),
     ]);
 
     const userMap = new Map<string, any>();
@@ -3110,6 +3182,10 @@ export async function handleAdminGetOrganizations(authHeader?: string | null): P
     const organizations: any[] = [];
     orgsSnap.forEach((orgDoc) => {
       const normalized = normalizeOrganizationRecord(orgDoc.id, orgDoc.data());
+      const ownerData = normalized.ownerId ? userMap.get(normalized.ownerId) : undefined;
+      const unlimitedGenerations = Boolean(
+        normalized.ownerId && (superAdminUids.has(normalized.ownerId) || isUserRecordSuperAdmin(ownerData))
+      );
       const members = normalized.memberIds
         .map((mId: string) => {
           const mData = userMap.get(mId);
@@ -3137,6 +3213,7 @@ export async function handleAdminGetOrganizations(authHeader?: string | null): P
       const pendingInvitesCount = pendingCountsByOrg.get(orgDoc.id) || 0;
       organizations.push({
         ...normalized,
+        unlimitedGenerations,
         members,
         pendingInvitesCount,
         seatsUsed: members.length + pendingInvitesCount,
@@ -3200,7 +3277,8 @@ export async function handleAdminUpdateOrgSeatLimit(
       txResult.org.ownerId
     );
 
-    return { status: 200, data: { success: true, organization: txResult.org } };
+    const updatedOrgWithFlag = await withOrganizationUnlimitedFlag(txResult.org);
+    return { status: 200, data: { success: true, organization: updatedOrgWithFlag } };
   } catch (err: any) {
     return { status: err.status || 500, data: { error: err.message } };
   }
@@ -3290,7 +3368,7 @@ export async function handleGeminiGenerate(
   body: any
 ): Promise<GeminiGenerateResult> {
   const requestStartTime = Date.now();
-  let verifiedUser: { uid: string; email?: string; name?: string } | null = null;
+  let verifiedUser: { uid: string; email?: string; emailVerified?: boolean; name?: string } | null = null;
 
   // 1. Verify Firebase ID Token
   try {
@@ -3355,6 +3433,23 @@ export async function handleGeminiGenerate(
       }
 
       const orgData: any = orgSnap.exists ? orgSnap.data()! : null;
+      const verifiedEmail = (verifiedUser?.email || '').trim().toLowerCase();
+      const callerIsSuperAdmin =
+        isUserRecordSuperAdmin(userData) ||
+        Boolean(verifiedUser?.emailVerified && verifiedEmail && SUPER_ADMIN_EMAILS.includes(verifiedEmail));
+
+      let ownerIsSuperAdmin = false;
+      const orgOwnerId = orgData?.ownerId;
+      if (!callerIsSuperAdmin && isValidFirestoreId(orgOwnerId) && orgOwnerId !== userId) {
+        const [ownerUserSnap, ownerAdminSnap] = await Promise.all([
+          transaction.get(adminDb.collection('users').doc(orgOwnerId)),
+          transaction.get(adminDb.collection('admins').doc(orgOwnerId)),
+        ]);
+        ownerIsSuperAdmin =
+          ownerAdminSnap.exists || (ownerUserSnap.exists && isUserRecordSuperAdmin(ownerUserSnap.data()));
+      }
+      const isUnlimitedQuota = callerIsSuperAdmin || ownerIsSuperAdmin;
+
       const planId = orgData?.planId || userData.planId || 'free';
       const storedPlanLimit = plansSnap.exists ? Number(plansSnap.data()?.plans?.[planId]?.generationLimit) : NaN;
       const baseLimit =
@@ -3375,7 +3470,7 @@ export async function handleGeminiGenerate(
         orgResetDate = nextResetDefault;
       }
 
-      if (orgUsed >= planLimit) {
+      if (!isUnlimitedQuota && orgUsed >= planLimit) {
         const quotaErr = new Error(
           `Monthly organization generation quota reached (${orgUsed}/${planLimit} used). Upgrade to continue generating.`
         );

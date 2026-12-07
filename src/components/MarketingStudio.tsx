@@ -100,13 +100,14 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
 
   const effectivePlanId = organization?.planId || user.planId;
   const plan = billingService.getPlanById(effectivePlanId);
+  const isUnlimited = user.role === 'super_admin' || Boolean(organization?.unlimitedGenerations);
   const bonusGenerations = organization?.bonusGenerations ?? user.bonusGenerations ?? 0;
   const maxLimit = (plan?.generationLimit || 50) + bonusGenerations;
   const currentUsage = organization?.generationsUsedThisMonth ?? user.generationsUsedThisMonth ?? 0;
   const billingResetDate = organization?.billingResetDate || user.billingResetDate;
-  const usagePercentage = Math.min(Math.round((currentUsage / maxLimit) * 100), 100);
-  const isNearLimit = currentUsage >= maxLimit * 0.8 && currentUsage < maxLimit;
-  const isLimitReached = currentUsage >= maxLimit;
+  const usagePercentage = isUnlimited ? 0 : Math.min(Math.round((currentUsage / maxLimit) * 100), 100);
+  const isNearLimit = !isUnlimited && currentUsage >= maxLimit * 0.8 && currentUsage < maxLimit;
+  const isLimitReached = !isUnlimited && currentUsage >= maxLimit;
 
   useEffect(() => {
     setOutput('');
@@ -444,9 +445,9 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
               </div>
 
               {/* Usage Quota Pill */}
-              <div className="hidden lg:flex items-center gap-1.5 text-xs text-slate-500 font-mono pl-3 border-l border-slate-200">
+              <div className="hidden lg:flex items-center gap-1.5 text-xs text-slate-500 font-mono pl-3 border-l border-slate-200 tabular-nums">
                 <Zap className="w-3.5 h-3.5 text-rose-600" />
-                <span>{currentUsage}/{maxLimit} used</span>
+                <span>{isUnlimited ? `${currentUsage} / Unlimited` : `${currentUsage}/${maxLimit} used`}</span>
               </div>
             </div>
           </div>
@@ -891,23 +892,34 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
                   <Zap className="w-4 h-4 text-rose-600" />
                   <span>Monthly Generation Quota</span>
                 </span>
-                <span className="font-mono text-slate-600">
-                  {currentUsage} of {maxLimit} used ({usagePercentage}%)
+                <span className="font-mono text-slate-600 tabular-nums">
+                  {isUnlimited
+                    ? `${currentUsage} used · Unlimited`
+                    : `${currentUsage} of ${maxLimit} used (${usagePercentage}%)`}
                 </span>
               </div>
 
-              <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
-                <div
-                  className={`h-full transition-all duration-500 rounded-full ${
-                    isLimitReached ? 'bg-rose-600' : isNearLimit ? 'bg-amber-500' : 'bg-emerald-500'
-                  }`}
-                  style={{ width: `${usagePercentage}%` }}
-                />
-              </div>
+              {isUnlimited ? (
+                <div className="w-full h-2.5 bg-emerald-100 rounded-full overflow-hidden">
+                  <div className="h-full w-full bg-emerald-500 rounded-full" />
+                </div>
+              ) : (
+                <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
+                  <div
+                    className={`h-full transition-all duration-500 rounded-full ${
+                      isLimitReached ? 'bg-rose-600' : isNearLimit ? 'bg-amber-500' : 'bg-emerald-500'
+                    }`}
+                    style={{ width: `${usagePercentage}%` }}
+                  />
+                </div>
+              )}
 
               <div className="flex items-center justify-between text-[11px] text-slate-500">
                 <span>
                   {inviteOnlyMode ? 'Tier' : 'Plan'}: <strong className="text-slate-700">{plan?.name}</strong>
+                  {isUnlimited && (
+                    <span className="text-emerald-700 font-semibold"> · Unlimited generations</span>
+                  )}
                   {organization && organization.memberIds && organization.memberIds.length > 1 && (
                     <span className="text-slate-400"> · Pooled team quota (your usage: {user.generationsUsedThisMonth || 0})</span>
                   )}
@@ -916,7 +928,7 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
               </div>
             </div>
 
-            {!inviteOnlyMode && (
+            {!inviteOnlyMode && !isUnlimited && (
               <button
                 onClick={onRequireUpgrade}
                 className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition-all shadow-xs"

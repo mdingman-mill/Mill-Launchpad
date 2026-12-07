@@ -31,6 +31,7 @@ export interface Organization {
   seatLimit: number;
   generationsUsedThisMonth: number;
   bonusGenerations?: number;
+  unlimitedGenerations?: boolean;
   billingResetDate: string;
   type?: OrganizationType;
   whatTheyDo?: string;
@@ -55,6 +56,7 @@ export interface TeamSummary {
   isPersonal: boolean;
   generationsUsedThisMonth: number;
   bonusGenerations?: number;
+  unlimitedGenerations?: boolean;
 }
 
 export interface TeamMember {

@@ -11,6 +11,7 @@ interface GenerateActivityPdfOptions {
     current: number;
     max: number;
     percentage: number;
+    unlimited?: boolean;
   };
 }
 
@@ -203,7 +204,9 @@ export function generateActivityReportPdf({
   const orgType = user.organizationProfile?.type || 'Startup';
   const planName = plan?.name || 'Free Starter';
   const currentUsageStr = usageInfo
-    ? `${usageInfo.current} of ${usageInfo.max} generations (${usageInfo.percentage}%)`
+    ? usageInfo.unlimited
+      ? `${usageInfo.current} generations (Unlimited)`
+      : `${usageInfo.current} of ${usageInfo.max} generations (${usageInfo.percentage}%)`
     : `${user.generationsUsedThisMonth || 0} generations used`;
 
   // Left Column
