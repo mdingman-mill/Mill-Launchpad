@@ -1,6 +1,6 @@
 import React from 'react';
 import { Invoice } from '../types';
-import { X, Printer, Download, CheckCircle2, Building, ShieldCheck } from 'lucide-react';
+import { X, Printer, Download, CheckCircle2, Building, ShieldCheck, Rocket } from 'lucide-react';
 
 interface ReceiptModalProps {
   invoice: Invoice | null;
@@ -92,8 +92,8 @@ Thank you for partnering with Millennium Agency!
           <div className="flex items-start justify-between pb-6 border-b border-slate-100">
             <div>
               <div className="flex items-center gap-2 mb-1">
-                <div className="w-7 h-7 rounded-lg bg-rose-600 flex items-center justify-center font-extrabold text-white text-sm">
-                  M
+                <div className="w-7 h-7 rounded-lg bg-rose-600 flex items-center justify-center text-white">
+                  <Rocket className="w-4 h-4" />
                 </div>
                 <span className="font-extrabold text-slate-900 tracking-tight text-lg">
                   Millennium Agency

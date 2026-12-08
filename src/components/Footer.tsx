@@ -1,6 +1,6 @@
 import React from 'react';
 import { APP_CONFIG } from '../config';
-import { Calendar, ExternalLink, Heart, Sparkles } from 'lucide-react';
+import { Calendar, ExternalLink, Heart, Sparkles, Rocket } from 'lucide-react';
 
 export const Footer: React.FC = () => {
   return (
@@ -10,8 +10,8 @@ export const Footer: React.FC = () => {
           {/* Left Brand */}
           <div className="text-center md:text-left space-y-1">
             <div className="flex items-center justify-center md:justify-start gap-2">
-              <div className="w-6 h-6 rounded-md bg-rose-600 flex items-center justify-center text-white font-extrabold text-xs">
-                M
+              <div className="w-6 h-6 rounded-md bg-rose-600 flex items-center justify-center text-white">
+                <Rocket className="w-3.5 h-3.5" />
               </div>
               <span className="font-extrabold text-white tracking-tight font-heading text-sm">
                 Marketing Launchpad by Millennium Agency

@@ -19,6 +19,7 @@ import {
   Building2,
   Mail,
   ShieldCheck,
+  Rocket,
 } from 'lucide-react';
 
 interface HeaderProps {
@@ -369,8 +370,8 @@ export const Header: React.FC<HeaderProps> = ({
             onClick={() => onChangeView('tools')}
             className="flex items-center gap-2.5 text-left group shrink-0 cursor-pointer"
           >
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-slate-900 to-slate-950 border border-slate-800 flex items-center justify-center text-white font-extrabold text-base shadow-sm group-hover:scale-105 transition-transform">
-              <span className="text-rose-500 font-heading">M</span>
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-slate-900 to-slate-950 border border-slate-800 flex items-center justify-center text-white shadow-sm group-hover:scale-105 transition-transform">
+              <Rocket className="w-4 h-4 text-rose-500" />
             </div>
 
             <div className={currentUser ? 'hidden lg:block' : 'block'}>
