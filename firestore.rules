@@ -55,31 +55,11 @@ service cloud.firestore {
     }
 
     // Users Collection
-    // organizationId and orgRole can only be changed by the server (Admin SDK) or a super admin.
+    // User documents are created strictly by the server (/api/auth/sync or /api/invites/:id/accept) or admins.
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
-      allow create: if isValidId(userId) && (
-        isAdmin() || (
-          !isInviteOnlyMode() &&
-          isOwner(userId) &&
-          request.resource.data.id == userId &&
-          request.resource.data.planId == 'free' &&
-          request.resource.data.role == 'member' &&
-          request.resource.data.generationsUsedThisMonth == 0 &&
-          request.resource.data.get('totalGenerations', 0) == 0 &&
-          request.resource.data.get('bonusGenerations', 0) == 0 &&
-          request.resource.data.get('nonprofitDiscountApproved', false) == false &&
-          request.resource.data.get('status', 'active') == 'active' &&
-          request.resource.data.get('orgRole', 'owner') == 'owner' &&
-          (!('organizationId' in request.resource.data) || request.resource.data.organizationId == ('org_' + userId)) &&
-          (!('organizationIds' in request.resource.data) || (
-            request.resource.data.organizationIds is list &&
-            request.resource.data.organizationIds.size() == 1 &&
-            request.resource.data.organizationIds[0] == ('org_' + userId)
-          ))
-        )
-      );
+      allow create: if isValidId(userId) && isAdmin();
       allow update: if isValidId(userId) && (
         isAdmin() || (
           isOwner(userId) &&
@@ -87,7 +67,10 @@ service cloud.firestore {
           (!('name' in request.resource.data) || (request.resource.data.name is string && request.resource.data.name.size() <= 150)) &&
           (!('avatar' in request.resource.data) || (request.resource.data.avatar is string && request.resource.data.avatar.size() <= 1000)) &&
           (!('lastLogin' in request.resource.data) || (request.resource.data.lastLogin is string && request.resource.data.lastLogin.size() <= 64)) &&
-          (!('organizationProfile' in request.resource.data) || request.resource.data.organizationProfile is map)
+          (!('organizationProfile' in request.resource.data) || (
+            request.resource.data.organizationProfile is map &&
+            request.resource.data.organizationProfile.keys().size() <= 20
+          ))
         )
       );
       allow delete: if isValidId(userId) && isAdmin();
@@ -145,7 +128,17 @@ service cloud.firestore {
             'budget',
             'website',
             'updatedAt'
-          ])
+          ]) &&
+          request.resource.data.name is string &&
+          request.resource.data.name.size() < 2000 &&
+          (!('website' in request.resource.data) || (request.resource.data.website is string && request.resource.data.website.size() < 2000)) &&
+          (!('whatTheyDo' in request.resource.data) || (request.resource.data.whatTheyDo is string && request.resource.data.whatTheyDo.size() < 2000)) &&
+          (!('targetAudience' in request.resource.data) || (request.resource.data.targetAudience is string && request.resource.data.targetAudience.size() < 2000)) &&
+          (!('budget' in request.resource.data) || (request.resource.data.budget is string && request.resource.data.budget.size() < 2000)) &&
+          (!('type' in request.resource.data) || (request.resource.data.type is string && request.resource.data.type.size() <= 100)) &&
+          (!('goals' in request.resource.data) || (request.resource.data.goals is list && request.resource.data.goals.size() <= 20)) &&
+          (!('brandTone' in request.resource.data) || (request.resource.data.brandTone is list && request.resource.data.brandTone.size() <= 20)) &&
+          (!('updatedAt' in request.resource.data) || (request.resource.data.updatedAt is string && request.resource.data.updatedAt.size() <= 64))
         )
       );
       allow delete: if isValidId(orgId) && isAdmin();
@@ -207,55 +200,11 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // Audit logs (append-only; privileged actions restricted to Admin SDK)
+    // Audit logs (server Admin SDK writes only; read restricted to actor or admin)
     match /auditLogs/{logId} {
       allow get: if isValidId(logId) && ((isSignedIn() && resource.data.actorId == request.auth.uid) || isAdmin());
       allow list: if (isSignedIn() && resource.data.actorId == request.auth.uid) || isAdmin();
-      allow create: if isValidId(logId) &&
-        isSignedIn() &&
-        request.resource.data.id == logId &&
-        request.resource.data.actorId == request.auth.uid &&
-        request.resource.data.action is string &&
-        request.resource.data.action.size() <= 80 &&
-        request.resource.data.details is string &&
-        request.resource.data.details.size() <= 1000 &&
-        !(request.resource.data.action in [
-          'INVITE_CREATED',
-          'INVITE_ACCEPTED',
-          'INVITE_REVOKED',
-          'INVITE_REQUEST_SUBMITTED',
-          'INVITE_REQUEST_APPROVED',
-          'INVITE_REQUEST_DECLINED',
-          'TEAM_CREATED',
-          'TEAM_DELETED',
-          'TEAM_RENAMED',
-          'TEAM_SWITCHED',
-          'TEAM_INVITE_CREATED',
-          'TEAM_INVITE_ACCEPTED',
-          'TEAM_INVITE_DECLINED',
-          'TEAM_INVITE_REVOKED',
-          'TEAM_MEMBER_ADDED',
-          'TEAM_MEMBER_REMOVED',
-          'TEAM_MEMBER_LEFT',
-          'OWNERSHIP_TRANSFERRED',
-          'SEAT_LIMIT_CHANGED',
-          'PLAN_CHANGED',
-          'PLAN_UPGRADED',
-          'SUBSCRIPTION_CHANGED',
-          'SUBSCRIPTION_CANCELED',
-          'ROLE_CHANGED',
-          'ADMIN_INVITE',
-          'ADMIN_PLAN_UPDATE',
-          'ADMIN_ROLE_UPDATE',
-          'BONUS_GENERATIONS_GRANTED',
-          'USAGE_RESET',
-          'DISCOUNT_TOGGLED',
-          'USER_STATUS_CHANGE',
-          'USER_DELETED',
-          'SETTINGS_UPDATED',
-          'PLANS_UPDATED'
-        ]);
-      allow update, delete: if false;
+      allow create, update, delete: if false;
     }
 
     // Top-Level Invites Collection (Complimentary Access System)
@@ -270,6 +219,11 @@ service cloud.firestore {
       allow get: if isValidId(requestId) && isAdmin();
       allow list: if isAdmin();
       allow write: if false;
+    }
+
+    // Server-managed Rate Limits (Admin SDK only)
+    match /rateLimits/{rateKey} {
+      allow read, write: if false;
     }
 
     // Global Platform Settings (Managed strictly via Server Admin SDK)

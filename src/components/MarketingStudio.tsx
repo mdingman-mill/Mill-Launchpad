@@ -266,7 +266,7 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
 
       const newUsage = dataService.incrementUsage(user.id, serverOrgUsage, serverMemberUsage);
       onUsageUpdated(newUsage, serverMemberUsage);
-      dataService.logAction('TOOL_GENERATION', `Generated output with ${activeTool.name}`, user.id);
+      dataService.fetchAuditLogs().catch(() => {});
       onToolCompleted();
     } catch (err: any) {
       setError(err?.message || 'Error communicating with generation engine.');

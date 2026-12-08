@@ -196,6 +196,16 @@
         "updatedByEmail": { "type": "string", "format": "email", "description": "Email of super admin who updated agency settings" }
       },
       "required": ["id", "houseStyleGuide", "updatedAt"]
+    },
+    "RateLimit": {
+      "title": "RateLimit",
+      "description": "Server-managed IP rate limit window tracking",
+      "type": "object",
+      "properties": {
+        "timestamps": { "type": "array", "description": "Recent request epoch millisecond timestamps within active window" },
+        "updatedAt": { "type": "string", "description": "Last request timestamp" }
+      },
+      "required": ["timestamps", "updatedAt"]
     }
   },
   "firestore": {
@@ -229,7 +239,7 @@
     },
     "/auditLogs/{logId}": {
       "schema": "AuditLog",
-      "description": "System activity and generation audit log"
+      "description": "System activity and generation audit log (server writes only)"
     },
     "/invites/{inviteId}": {
       "schema": "Invite",
@@ -238,6 +248,10 @@
     "/inviteRequests/{requestId}": {
       "schema": "InviteRequest",
       "description": "Access requests submitted from the public landing page"
+    },
+    "/rateLimits/{rateKey}": {
+      "schema": "RateLimit",
+      "description": "Server-managed rate limiting counters"
     },
     "/settings/{settingId}": {
       "schema": "PlatformSettings",

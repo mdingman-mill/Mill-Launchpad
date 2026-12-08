@@ -16,6 +16,7 @@ import {
   handleGetInvite,
   handleAcceptInvite,
   handleCreateInviteRequest,
+  handleCreateAuditLog,
   handleGetInviteRequests,
   handleApproveInviteRequest,
   handleDeclineInviteRequest,
@@ -208,9 +209,18 @@ export default async (req: Request): Promise<Response> => {
     // 7b. Landing page invite requests: /api/invite-requests
     if (method === 'POST' && pathname === '/api/invite-requests') {
       const body = await req.json().catch(() => ({}));
-      const forwarded = req.headers.get('x-forwarded-for') || req.headers.get('x-nf-client-connection-ip') || '';
-      const clientIp = forwarded.split(',')[0]?.trim() || 'netlify-visitor';
+      const clientIp = req.headers.get('x-nf-client-connection-ip')?.trim() || 'unknown';
       const result = await handleCreateInviteRequest(body, clientIp);
+      return new Response(JSON.stringify(result.data), {
+        status: result.status,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+
+    // 7c. Server-only audit log endpoint: /api/audit
+    if (method === 'POST' && pathname === '/api/audit') {
+      const body = await req.json().catch(() => ({}));
+      const result = await handleCreateAuditLog(authHeader, body);
       return new Response(JSON.stringify(result.data), {
         status: result.status,
         headers: { 'Content-Type': 'application/json', ...corsHeaders },
@@ -476,7 +486,7 @@ export default async (req: Request): Promise<Response> => {
     });
   } catch (err: any) {
     console.error('[Netlify API Error]:', err);
-    return new Response(JSON.stringify({ error: err.message || 'Internal server error' }), {
+    return new Response(JSON.stringify({ error: 'Something went wrong. Please try again.' }), {
       status: 500,
       headers: { 'Content-Type': 'application/json', ...corsHeaders },
     });

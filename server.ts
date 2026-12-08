@@ -7,6 +7,7 @@ import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { initializeApp, getApps, cert } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { FieldValue, getFirestore, initializeFirestore } from 'firebase-admin/firestore';
+import { createHash } from 'crypto';
 
 dotenv.config();
 
@@ -159,6 +160,36 @@ class HttpError extends Error {
     this.status = status;
     this.code = code;
   }
+}
+
+const GENERIC_SERVER_ERROR_MESSAGE = 'Something went wrong. Please try again.';
+
+function handleServerError(
+  context: string,
+  err: any,
+  fallbackStatus: number = 500
+): { status: number; data: any } {
+  const status =
+    typeof err?.status === 'number' && err.status >= 400 && err.status < 600
+      ? err.status
+      : fallbackStatus;
+  if (status >= 500) {
+    console.error(`[${context}]:`, err?.stack || err?.message || err);
+    return {
+      status,
+      data: {
+        error: status === 500 ? GENERIC_SERVER_ERROR_MESSAGE : err?.message || GENERIC_SERVER_ERROR_MESSAGE,
+        ...(err?.code ? { code: err.code } : {}),
+      },
+    };
+  }
+  return {
+    status,
+    data: {
+      error: err?.message || 'Request failed.',
+      ...(err?.code ? { code: err.code } : {}),
+    },
+  };
 }
 
 export interface PlatformSettingsRecord {
@@ -416,10 +447,11 @@ function computeUserOrganizationIds(uid: string, rawOrgIds: unknown, extraOrgId?
   return [personalOrgId, ...Array.from(set).filter((id) => id !== personalOrgId)];
 }
 
-function isUserRecordSuperAdmin(userData: any): boolean {
-  if (!userData) return false;
-  if (userData.role === 'super_admin') return true;
-  const email = typeof userData.email === 'string' ? userData.email.trim().toLowerCase() : '';
+function isVerifiedTokenSuperAdmin(
+  verified?: { email?: string; emailVerified?: boolean } | null
+): boolean {
+  if (!verified || verified.emailVerified !== true) return false;
+  const email = typeof verified.email === 'string' ? verified.email.trim().toLowerCase() : '';
   return Boolean(email && SUPER_ADMIN_EMAILS.includes(email));
 }
 
@@ -429,35 +461,41 @@ async function getSuperAdminUidSet(): Promise<Set<string>> {
     const adminsSnap = await adminDb.collection('admins').get();
     adminsSnap.forEach((docSnap) => set.add(docSnap.id));
   } catch {
-    // Fallback checks owner user doc when needed
+    // Ignore read failure
   }
   return set;
 }
 
 async function isOrganizationUnlimitedForOwner(
   ownerId: unknown,
-  superAdminUids?: Set<string>
+  superAdminUids?: Set<string>,
+  verifiedCaller?: { uid?: string; email?: string; emailVerified?: boolean } | null
 ): Promise<boolean> {
   if (!isValidFirestoreId(ownerId)) return false;
   if (superAdminUids && superAdminUids.has(ownerId)) return true;
+  if (verifiedCaller && verifiedCaller.uid === ownerId && isVerifiedTokenSuperAdmin(verifiedCaller)) {
+    return true;
+  }
   try {
-    const [ownerAdminSnap, ownerUserSnap] = await Promise.all([
-      adminDb.collection('admins').doc(ownerId).get().catch(() => null),
-      adminDb.collection('users').doc(ownerId).get().catch(() => null),
-    ]);
+    const ownerAdminSnap = await adminDb.collection('admins').doc(ownerId).get().catch(() => null);
     if (ownerAdminSnap && ownerAdminSnap.exists) return true;
-    if (ownerUserSnap && ownerUserSnap.exists && isUserRecordSuperAdmin(ownerUserSnap.data())) {
-      return true;
-    }
   } catch {
     // Ignore lookup failure
   }
   return false;
 }
 
-async function withOrganizationUnlimitedFlag(org: any, superAdminUids?: Set<string>): Promise<any> {
+async function withOrganizationUnlimitedFlag(
+  org: any,
+  superAdminUids?: Set<string>,
+  verifiedCaller?: { uid?: string; email?: string; emailVerified?: boolean } | null
+): Promise<any> {
   if (!org) return org;
-  const unlimitedGenerations = await isOrganizationUnlimitedForOwner(org.ownerId, superAdminUids);
+  const unlimitedGenerations = await isOrganizationUnlimitedForOwner(
+    org.ownerId,
+    superAdminUids,
+    verifiedCaller
+  );
   return { ...org, unlimitedGenerations };
 }
 
@@ -670,7 +708,7 @@ async function getTeamSummariesAndInvitesForUser(
     Promise.all(candidateIds.map((id) => adminDb.collection('organizations').doc(id).get().catch(() => null))),
     getSuperAdminUidSet(),
   ]);
-  if (isUserRecordSuperAdmin(userData)) {
+  if (isVerifiedTokenSuperAdmin({ email, emailVerified })) {
     superAdminUids.add(uid);
   }
 
@@ -870,6 +908,38 @@ export async function logServerAudit(
   }
 }
 
+const CLIENT_ALLOWED_AUDIT_ACTIONS = new Set([
+  'OUTPUT_SAVED',
+  'PROFILE_CONFIGURED',
+  'REPORT_DOWNLOADED',
+  'INVOICE_REFUNDED',
+]);
+
+export async function handleCreateAuditLog(
+  authHeader: string | null | undefined,
+  body: any
+): Promise<{ status: number; data: any }> {
+  try {
+    const verified = await verifyFirebaseTokenFromHeader(authHeader);
+    const action = typeof body?.action === 'string' ? body.action.trim() : '';
+    const details = typeof body?.details === 'string' ? body.details.trim().slice(0, 1000) : '';
+    const targetUserId = isValidFirestoreId(body?.targetUserId) ? body.targetUserId : verified.uid;
+
+    if (!CLIENT_ALLOWED_AUDIT_ACTIONS.has(action) || !details) {
+      return { status: 400, data: { error: 'Invalid audit log action or details.' } };
+    }
+
+    if (action === 'INVOICE_REFUNDED' && !isVerifiedTokenSuperAdmin(verified)) {
+      return { status: 403, data: { error: 'Forbidden: Super admin privileges required.' } };
+    }
+
+    await logServerAudit(action, details, verified, targetUserId);
+    return { status: 200, data: { success: true } };
+  } catch (err: any) {
+    return handleServerError('Create Audit Log Error', err, 500);
+  }
+}
+
 // =========================================================================
 // EXPORTED NAMED ROUTE HANDLERS
 // =========================================================================
@@ -956,7 +1026,7 @@ export async function handleUpdatePlatformSettings(
       },
     };
   } catch (err: any) {
-    return { status: err.status || 500, data: { error: err.message } };
+    return handleServerError('Update Platform Settings Error', err, 500);
   }
 }
 
@@ -975,7 +1045,7 @@ export async function handleGetAgencySettings(
       },
     };
   } catch (err: any) {
-    return { status: err.status || 500, data: { error: err.message } };
+    return handleServerError('Get Agency Settings Error', err, 500);
   }
 }
 
@@ -1045,7 +1115,7 @@ export async function handleUpdateAgencySettings(
       },
     };
   } catch (err: any) {
-    return { status: err.status || 500, data: { error: err.message } };
+    return handleServerError('Update Agency Settings Error', err, 500);
   }
 }
 
@@ -1149,7 +1219,7 @@ export async function handleUpdatePlanSettings(
       },
     };
   } catch (err: any) {
-    return { status: err.status || 500, data: { error: err.message } };
+    return handleServerError('Update Plan Settings Error', err, 500);
   }
 }
 
@@ -1240,11 +1310,7 @@ export async function handleAuthSync(authHeader?: string | null): Promise<{ stat
     const personalOrgId = `org_${verified.uid}`;
     if (snap.exists) {
       const existing = snap.data()!;
-      const resolvedRole = isSuperAdmin
-        ? 'super_admin'
-        : existing.role === 'super_admin'
-        ? 'member'
-        : existing.role || role;
+      const resolvedRole = isSuperAdmin ? 'super_admin' : 'member';
       const resolvedOrgId = isValidFirestoreId(existing.organizationId)
         ? existing.organizationId
         : personalOrgId;
@@ -1421,7 +1487,7 @@ export async function handleAuthSync(authHeader?: string | null): Promise<{ stat
       await adminDb.collection('admins').doc(verified.uid).delete().catch(() => {});
     }
 
-    orgData = await withOrganizationUnlimitedFlag(orgData);
+    orgData = await withOrganizationUnlimitedFlag(orgData, undefined, verified);
 
     return {
       status: 200,
@@ -1439,14 +1505,17 @@ export async function handleAuthSync(authHeader?: string | null): Promise<{ stat
       },
     };
   } catch (err: any) {
-    console.error('[Auth Sync Error]', err.message);
-    return {
-      status: err.status || 401,
-      data: {
-        error: err.message || 'Unauthorized: Firebase ID token verification failed',
-        ...(err.code ? { code: err.code } : {}),
-      },
-    };
+    if (err instanceof HttpError) {
+      console.error('[Auth Sync Error]', err.message);
+      return {
+        status: err.status,
+        data: {
+          error: err.message,
+          ...(err.code ? { code: err.code } : {}),
+        },
+      };
+    }
+    return handleServerError('Auth Sync Error', err, 500);
   }
 }
 
@@ -1476,7 +1545,7 @@ export async function handleGetInvites(authHeader?: string | null): Promise<{ st
     invites.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
     return { status: 200, data: { invites } };
   } catch (err: any) {
-    return { status: err.status || 500, data: { error: err.message } };
+    return handleServerError('Get Invites Error', err, 500);
   }
 }
 
@@ -1528,7 +1597,7 @@ export async function handleCreateInvite(
 
     return { status: 200, data: { invite: inviteData } };
   } catch (err: any) {
-    return { status: err.status || 500, data: { error: err.message } };
+    return handleServerError('Create Invite Error', err, 500);
   }
 }
 
@@ -1616,7 +1685,7 @@ export async function handleRevokeInvite(
 
     return { status: 200, data: { success: true } };
   } catch (err: any) {
-    return { status: err.status || 500, data: { error: err.message } };
+    return handleServerError('Revoke Invite Error', err, 500);
   }
 }
 
@@ -1670,7 +1739,7 @@ export async function handleGetInvite(
       },
     };
   } catch (err: any) {
-    return { status: 500, data: { error: err.message } };
+    return handleServerError('Get Invite Error', err, 500);
   }
 }
 
@@ -1830,30 +1899,25 @@ export async function handleAcceptInvite(
       : null;
     return { status: 200, data: { success: true, user: finalUserSnap.data(), organization: finalOrg } };
   } catch (err: any) {
-    return { status: err.status || 500, data: { error: err.message } };
+    return handleServerError('Accept Invite Error', err, 500);
   }
 }
 
-// 7b. Public Invite Request Rate Limiter & Handlers
-const inviteRequestRateLimitMap = new Map<string, number[]>();
-const INVITE_REQUEST_WINDOW_MS = 15 * 60 * 1000;
-const MAX_INVITE_REQUESTS_PER_WINDOW = 5;
+// 7b. Public Invite Request Rate Limiter (Firestore-backed) & Handlers
+const INVITE_REQUEST_WINDOW_MS = 60 * 60 * 1000; // 1 hour
+const MAX_INVITE_REQUESTS_PER_HOUR = 3;
+const GENERIC_INVITE_REQUEST_MESSAGE =
+  'Request received. Our team reviews every request and will email you when your account is ready.';
 
 export async function handleCreateInviteRequest(
   body: any,
   clientKey?: string
 ): Promise<{ status: number; data: any }> {
   try {
-    const key = (clientKey || 'unknown').trim().slice(0, 128);
-    const nowMs = Date.now();
-    const recent = (inviteRequestRateLimitMap.get(key) || []).filter(
-      (t) => nowMs - t < INVITE_REQUEST_WINDOW_MS
-    );
-    if (recent.length >= MAX_INVITE_REQUESTS_PER_WINDOW) {
-      return {
-        status: 429,
-        data: { error: 'Too many requests from your network. Please wait a few minutes and try again.' },
-      };
+    // Reject automated bot submissions filling the hidden honeypot field
+    const honeypotFields = [body?.websiteConfirm, body?.honeypot, body?.companyFax];
+    if (honeypotFields.some((val) => typeof val === 'string' && val.trim().length > 0)) {
+      return { status: 400, data: { error: 'Unable to process request.' } };
     }
 
     const name = typeof body?.name === 'string' ? body.name.trim().slice(0, 120) : '';
@@ -1873,59 +1937,58 @@ export async function handleCreateInviteRequest(
       return { status: 400, data: { error: 'Please enter your organization or company name.' } };
     }
 
-    recent.push(nowMs);
-    inviteRequestRateLimitMap.set(key, recent);
+    const normalizedIp = (clientKey || 'unknown').trim().slice(0, 128) || 'unknown';
+    const ipHash = createHash('sha256').update(normalizedIp).digest('hex').slice(0, 40);
+    const rateLimitRef = adminDb.collection('rateLimits').doc(`invite_ip_${ipHash}`);
+    const existingEmailQuery = adminDb.collection('inviteRequests').where('email', '==', email);
 
-    const now = new Date().toISOString();
+    await adminDb.runTransaction(async (tx) => {
+      const [rateSnap, existingSnap] = await Promise.all([
+        tx.get(rateLimitRef),
+        tx.get(existingEmailQuery),
+      ]);
 
-    // Check if there is already a pending request for this email
-    const existingSnap = await adminDb
-      .collection('inviteRequests')
-      .where('email', '==', email)
-      .get();
-    const existingPendingDoc = existingSnap.docs.find((d) => d.data()?.status === 'pending');
+      const nowMs = Date.now();
+      const storedTimestamps = Array.isArray(rateSnap.data()?.timestamps) ? rateSnap.data()!.timestamps : [];
+      const recentTimestamps = storedTimestamps.filter(
+        (ts: unknown): ts is number =>
+          typeof ts === 'number' && Number.isFinite(ts) && nowMs - ts < INVITE_REQUEST_WINDOW_MS
+      );
 
-    if (existingPendingDoc) {
-      const existingData = existingPendingDoc.data();
-      const updatedRecord = {
-        ...existingData,
-        id: existingPendingDoc.id,
-        name,
-        email,
-        organizationName,
-        website,
-        notes,
-        status: 'pending',
-        updatedAt: now,
-      };
-      await existingPendingDoc.ref.set(updatedRecord, { merge: true });
-      return { status: 200, data: { request: updatedRecord, alreadyPending: true } };
-    }
+      if (recentTimestamps.length >= MAX_INVITE_REQUESTS_PER_HOUR) {
+        throw new HttpError(429, 'Too many requests from your network. Please wait an hour and try again.');
+      }
 
-    const reqRef = adminDb.collection('inviteRequests').doc();
-    const record = {
-      id: reqRef.id,
-      name,
-      email,
-      organizationName,
-      website,
-      notes,
-      status: 'pending',
-      createdAt: now,
-      updatedAt: now,
+      recentTimestamps.push(nowMs);
+      const nowIso = new Date(nowMs).toISOString();
+      tx.set(rateLimitRef, { timestamps: recentTimestamps, updatedAt: nowIso }, { merge: true });
+
+      const existingPendingDoc = existingSnap.docs.find((d) => d.data()?.status === 'pending');
+      if (!existingPendingDoc) {
+        const reqRef = adminDb.collection('inviteRequests').doc();
+        tx.set(reqRef, {
+          id: reqRef.id,
+          name,
+          email,
+          organizationName,
+          website,
+          notes,
+          status: 'pending',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        });
+      }
+    });
+
+    return {
+      status: 200,
+      data: {
+        received: true,
+        message: GENERIC_INVITE_REQUEST_MESSAGE,
+      },
     };
-
-    await reqRef.set(record);
-    await logServerAudit(
-      'INVITE_REQUEST_SUBMITTED',
-      `Landing page invite request submitted by ${name} (${email}) for ${organizationName}`,
-      { uid: 'landing_visitor', email, name }
-    );
-
-    return { status: 201, data: { request: record, alreadyPending: false } };
   } catch (err: any) {
-    console.error('[Create Invite Request Error]:', err?.message || err);
-    return { status: 500, data: { error: 'Unable to submit invite request right now. Please try again.' } };
+    return handleServerError('Create Invite Request Error', err, 500);
   }
 }
 
@@ -1938,7 +2001,7 @@ export async function handleGetInviteRequests(authHeader?: string | null): Promi
       .sort((a: any, b: any) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
     return { status: 200, data: { requests } };
   } catch (err: any) {
-    return { status: err.status || 500, data: { error: err.message } };
+    return handleServerError('Get Invite Requests Error', err, 500);
   }
 }
 
@@ -2002,7 +2065,7 @@ export async function handleApproveInviteRequest(
 
     return { status: 200, data: { request: updatedRequest, invite: inviteData } };
   } catch (err: any) {
-    return { status: err.status || 500, data: { error: err.message } };
+    return handleServerError('Approve Invite Request Error', err, 500);
   }
 }
 
@@ -2043,7 +2106,7 @@ export async function handleDeclineInviteRequest(
 
     return { status: 200, data: { request: updatedRequest } };
   } catch (err: any) {
-    return { status: err.status || 500, data: { error: err.message } };
+    return handleServerError('Decline Invite Request Error', err, 500);
   }
 }
 
@@ -2113,7 +2176,7 @@ export async function handleUpdateUserPlan(
 
     return { status: 200, data: { success: true } };
   } catch (err: any) {
-    return { status: err.status || 500, data: { error: err.message } };
+    return handleServerError('Update User Plan Error', err, 500);
   }
 }
 
@@ -2129,7 +2192,14 @@ export async function handleUpdateUserRole(
       return { status: 400, data: { error: 'Valid User ID is required' } };
     }
 
-    if (!role || !['super_admin', 'member', 'admin', 'support'].includes(role)) {
+    if (role === 'super_admin') {
+      return {
+        status: 400,
+        data: { error: 'Super admin privileges are controlled exclusively by SUPER_ADMIN_EMAILS on the server.' },
+      };
+    }
+
+    if (!role || !['member', 'admin', 'support'].includes(role)) {
       return { status: 400, data: { error: 'Invalid role' } };
     }
 
@@ -2140,7 +2210,14 @@ export async function handleUpdateUserRole(
     }
 
     const prevRole = snap.data()?.role || 'member';
-    const targetEmail = snap.data()?.email || userId;
+    const targetEmail = (snap.data()?.email || '').trim().toLowerCase();
+    if (targetEmail && SUPER_ADMIN_EMAILS.includes(targetEmail)) {
+      return {
+        status: 400,
+        data: { error: 'Users listed in SUPER_ADMIN_EMAILS cannot have their super admin role changed here.' },
+      };
+    }
+
     const now = new Date().toISOString();
 
     await userRef.update({
@@ -2148,30 +2225,18 @@ export async function handleUpdateUserRole(
       updatedAt: now,
     });
 
-    if (role === 'super_admin') {
-      await adminDb.collection('admins').doc(userId).set(
-        {
-          id: userId,
-          email: targetEmail,
-          role: 'super_admin',
-          createdAt: now,
-        },
-        { merge: true }
-      );
-    } else if (prevRole === 'super_admin') {
-      await adminDb.collection('admins').doc(userId).delete().catch(() => {});
-    }
+    await adminDb.collection('admins').doc(userId).delete().catch(() => {});
 
     await logServerAudit(
       'ROLE_CHANGED',
-      `Super admin changed role for ${targetEmail} from ${prevRole} to ${role}`,
+      `Super admin changed role for ${targetEmail || userId} from ${prevRole} to ${role}`,
       verified,
       userId
     );
 
     return { status: 200, data: { success: true } };
   } catch (err: any) {
-    return { status: err.status || 500, data: { error: err.message } };
+    return handleServerError('Update User Role Error', err, 500);
   }
 }
 
@@ -2330,7 +2395,7 @@ export async function handleAdminUserAction(
 
     return { status: 400, data: { error: 'Unsupported action' } };
   } catch (err: any) {
-    return { status: err.status || 500, data: { error: err.message } };
+    return handleServerError('Admin User Action Error', err, 500);
   }
 }
 
@@ -2386,7 +2451,7 @@ export async function handleDeleteOwnAccount(authHeader?: string | null): Promis
     await logServerAudit('ACCOUNT_DELETED', `User ${verified.email || verified.uid} deleted their account`, verified, verified.uid);
     return { status: 200, data: { success: true } };
   } catch (err: any) {
-    return { status: err.status || 500, data: { error: err.message } };
+    return handleServerError('Delete Own Account Error', err, 500);
   }
 }
 
@@ -2429,7 +2494,7 @@ export async function handleGetUserTeams(authHeader?: string | null): Promise<{ 
       },
     };
   } catch (err: any) {
-    return { status: err.status || 500, data: { error: err.message } };
+    return handleServerError('Get User Teams Error', err, 500);
   }
 }
 
@@ -2503,7 +2568,7 @@ export async function handleSwitchTeam(
       );
     }
 
-    const orgWithFlag = await withOrganizationUnlimitedFlag(orgData);
+    const orgWithFlag = await withOrganizationUnlimitedFlag(orgData, undefined, verified);
 
     return {
       status: 200,
@@ -2515,7 +2580,7 @@ export async function handleSwitchTeam(
       },
     };
   } catch (err: any) {
-    return { status: err.status || 500, data: { error: err.message } };
+    return handleServerError('Switch Team Error', err, 500);
   }
 }
 
@@ -2604,7 +2669,11 @@ export async function handleCreateTeam(
       }),
     ]);
 
-    const createdOrg = await withOrganizationUnlimitedFlag(normalizeOrganizationRecord(teamId, newOrg));
+    const createdOrg = await withOrganizationUnlimitedFlag(
+      normalizeOrganizationRecord(teamId, newOrg),
+      undefined,
+      verified
+    );
 
     return {
       status: 200,
@@ -2616,7 +2685,7 @@ export async function handleCreateTeam(
       },
     };
   } catch (err: any) {
-    return { status: err.status || 500, data: { error: err.message } };
+    return handleServerError('Create Team Error', err, 500);
   }
 }
 
@@ -2689,11 +2758,13 @@ export async function handleRenameTeam(
     );
 
     const updatedOrg = await withOrganizationUnlimitedFlag(
-      normalizeOrganizationRecord(orgId, { ...rawOrg, name: cleanName, updatedAt: now })
+      normalizeOrganizationRecord(orgId, { ...rawOrg, name: cleanName, updatedAt: now }),
+      undefined,
+      verified
     );
     return { status: 200, data: { organization: updatedOrg } };
   } catch (err: any) {
-    return { status: err.status || 500, data: { error: err.message } };
+    return handleServerError('Rename Team Error', err, 500);
   }
 }
 
@@ -2780,7 +2851,9 @@ export async function handleDeleteTeam(
     const activeOrg = await withOrganizationUnlimitedFlag(
       personalOrgSnap.exists
         ? normalizeOrganizationRecord(activeOrgId, personalOrgSnap.data())
-        : await ensurePersonalWorkspace(verified.uid, finalUser, now)
+        : await ensurePersonalWorkspace(verified.uid, finalUser, now),
+      undefined,
+      verified
     );
     const teamsInfo = await getTeamSummariesAndInvitesForUser(
       verified.uid,
@@ -2800,7 +2873,7 @@ export async function handleDeleteTeam(
       },
     };
   } catch (err: any) {
-    return { status: err.status || 500, data: { error: err.message } };
+    return handleServerError('Delete Team Error', err, 500);
   }
 }
 
@@ -2862,7 +2935,7 @@ export async function handleGetTeam(
       return (a.name || '').localeCompare(b.name || '');
     });
 
-    const orgWithFlag = await withOrganizationUnlimitedFlag(org);
+    const orgWithFlag = await withOrganizationUnlimitedFlag(org, undefined, verified);
 
     return {
       status: 200,
@@ -2873,7 +2946,7 @@ export async function handleGetTeam(
       },
     };
   } catch (err: any) {
-    return { status: err.status || 500, data: { error: err.message } };
+    return handleServerError('Get Team Error', err, 500);
   }
 }
 
@@ -2967,7 +3040,7 @@ export async function handleCreateTeamInvite(
 
     return { status: 200, data: { invite: inviteData } };
   } catch (err: any) {
-    return { status: err.status || 500, data: { error: err.message } };
+    return handleServerError('Create Team Invite Error', err, 500);
   }
 }
 
@@ -3136,7 +3209,7 @@ export async function handleAcceptTeamInvite(
       },
     };
   } catch (err: any) {
-    return { status: err.status || 500, data: { error: err.message } };
+    return handleServerError('Accept Team Invite Error', err, 500);
   }
 }
 
@@ -3204,7 +3277,7 @@ export async function handleDeclineTeamInvite(
       },
     };
   } catch (err: any) {
-    return { status: err.status || 500, data: { error: err.message } };
+    return handleServerError('Decline Team Invite Error', err, 500);
   }
 }
 
@@ -3271,7 +3344,7 @@ export async function handleRevokeTeamInvite(
 
     return { status: 200, data: { success: true } };
   } catch (err: any) {
-    return { status: err.status || 500, data: { error: err.message } };
+    return handleServerError('Revoke Team Invite Error', err, 500);
   }
 }
 
@@ -3353,7 +3426,7 @@ export async function handleRemoveTeamMember(
 
     return { status: 200, data: { success: true } };
   } catch (err: any) {
-    return { status: err.status || 500, data: { error: err.message } };
+    return handleServerError('Remove Team Member Error', err, 500);
   }
 }
 
@@ -3429,7 +3502,7 @@ export async function handleTransferOwnership(
 
     return { status: 200, data: { success: true } };
   } catch (err: any) {
-    return { status: err.status || 500, data: { error: err.message } };
+    return handleServerError('Transfer Ownership Error', err, 500);
   }
 }
 
@@ -3522,7 +3595,7 @@ export async function handleLeaveTeam(
       }),
     ]);
 
-    const activeOrgWithFlag = await withOrganizationUnlimitedFlag(activeOrg);
+    const activeOrgWithFlag = await withOrganizationUnlimitedFlag(activeOrg, undefined, verified);
 
     return {
       status: 200,
@@ -3535,7 +3608,7 @@ export async function handleLeaveTeam(
       },
     };
   } catch (err: any) {
-    return { status: err.status || 500, data: { error: err.message } };
+    return handleServerError('Leave Team Error', err, 500);
   }
 }
 
@@ -3575,9 +3648,8 @@ export async function handleAdminGetOrganizations(authHeader?: string | null): P
     const organizations: any[] = [];
     orgsSnap.forEach((orgDoc) => {
       const normalized = normalizeOrganizationRecord(orgDoc.id, orgDoc.data());
-      const ownerData = normalized.ownerId ? userMap.get(normalized.ownerId) : undefined;
       const unlimitedGenerations = Boolean(
-        normalized.ownerId && (superAdminUids.has(normalized.ownerId) || isUserRecordSuperAdmin(ownerData))
+        normalized.ownerId && superAdminUids.has(normalized.ownerId)
       );
       const members = normalized.memberIds
         .map((mId: string) => {
@@ -3616,7 +3688,7 @@ export async function handleAdminGetOrganizations(authHeader?: string | null): P
     organizations.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
     return { status: 200, data: { organizations } };
   } catch (err: any) {
-    return { status: err.status || 500, data: { error: err.message } };
+    return handleServerError('Admin Get Organizations Error', err, 500);
   }
 }
 
@@ -3673,7 +3745,7 @@ export async function handleAdminUpdateOrgSeatLimit(
     const updatedOrgWithFlag = await withOrganizationUnlimitedFlag(txResult.org);
     return { status: 200, data: { success: true, organization: updatedOrgWithFlag } };
   } catch (err: any) {
-    return { status: err.status || 500, data: { error: err.message } };
+    return handleServerError('Admin Update Org Seat Limit Error', err, 500);
   }
 }
 
@@ -3745,7 +3817,7 @@ export async function handleAdminRemoveOrgMember(
 
     return { status: 200, data: { success: true } };
   } catch (err: any) {
-    return { status: err.status || 500, data: { error: err.message } };
+    return handleServerError('Admin Remove Org Member Error', err, 500);
   }
 }
 
@@ -3804,16 +3876,18 @@ export async function handleGeminiGenerate(
 
   try {
     await adminDb.runTransaction(async (transaction) => {
-      const userSnap = await transaction.get(userRef);
+      const callerAdminRef = adminDb.collection('admins').doc(userId);
+      const [userSnap, callerAdminSnap] = await Promise.all([
+        transaction.get(userRef),
+        transaction.get(callerAdminRef),
+      ]);
       if (!userSnap.exists) {
         throw new HttpError(403, 'Account not found. Please sign in through the application.');
       }
       const userData: any = userSnap.data()!;
 
       if (userData.status === 'suspended') {
-        const suspendedErr = new Error('Your account is currently suspended. Please contact support.');
-        (suspendedErr as any).status = 403;
-        throw suspendedErr;
+        throw new HttpError(403, 'Your account is currently suspended. Please contact support.');
       }
 
       const orgId = isValidFirestoreId(userData.organizationId) ? userData.organizationId : `org_${userId}`;
@@ -3821,25 +3895,24 @@ export async function handleGeminiGenerate(
       const plansRef = adminDb.collection('settings').doc('plans');
       const [orgSnap, plansSnap] = await Promise.all([transaction.get(orgRef), transaction.get(plansRef)]);
 
-      if (!orgSnap.exists && orgId !== `org_${userId}`) {
-        throw new HttpError(503, 'Organization record not found. Please refresh and try again.');
+      if (!orgSnap.exists) {
+        throw new HttpError(403, 'Forbidden: Active organization not found or access denied.');
       }
 
-      const orgData: any = orgSnap.exists ? orgSnap.data()! : null;
-      const verifiedEmail = (verifiedUser?.email || '').trim().toLowerCase();
+      const orgData: any = orgSnap.data()!;
+      const orgMembers: string[] = Array.isArray(orgData.memberIds) ? orgData.memberIds : [];
+      if (orgData.ownerId !== userId && !orgMembers.includes(userId)) {
+        throw new HttpError(403, 'Forbidden: You are not a member of the active organization.');
+      }
+
       const callerIsSuperAdmin =
-        isUserRecordSuperAdmin(userData) ||
-        Boolean(verifiedUser?.emailVerified && verifiedEmail && SUPER_ADMIN_EMAILS.includes(verifiedEmail));
+        isVerifiedTokenSuperAdmin(verifiedUser) || callerAdminSnap.exists;
 
       let ownerIsSuperAdmin = false;
       const orgOwnerId = orgData?.ownerId;
       if (!callerIsSuperAdmin && isValidFirestoreId(orgOwnerId) && orgOwnerId !== userId) {
-        const [ownerUserSnap, ownerAdminSnap] = await Promise.all([
-          transaction.get(adminDb.collection('users').doc(orgOwnerId)),
-          transaction.get(adminDb.collection('admins').doc(orgOwnerId)),
-        ]);
-        ownerIsSuperAdmin =
-          ownerAdminSnap.exists || (ownerUserSnap.exists && isUserRecordSuperAdmin(ownerUserSnap.data()));
+        const ownerAdminSnap = await transaction.get(adminDb.collection('admins').doc(orgOwnerId));
+        ownerIsSuperAdmin = ownerAdminSnap.exists;
       }
       const isUnlimitedQuota = callerIsSuperAdmin || ownerIsSuperAdmin;
 
@@ -3855,7 +3928,7 @@ export async function handleGeminiGenerate(
       const todayStr = new Date().toISOString().split('T')[0];
       const nextResetDefault = getNextMonthFirstDay();
 
-      let orgUsed = orgData ? Number(orgData.generationsUsedThisMonth || 0) : Number(userData.generationsUsedThisMonth || 0);
+      let orgUsed = Number(orgData.generationsUsedThisMonth || 0);
       let orgResetDate = orgData?.billingResetDate || userData.billingResetDate || nextResetDefault;
       const orgCycleReset = Boolean(orgResetDate && todayStr >= orgResetDate);
       if (orgCycleReset) {
@@ -3864,11 +3937,10 @@ export async function handleGeminiGenerate(
       }
 
       if (!isUnlimitedQuota && orgUsed >= planLimit) {
-        const quotaErr = new Error(
+        throw new HttpError(
+          403,
           `Monthly organization generation quota reached (${orgUsed}/${planLimit} used). Upgrade to continue generating.`
         );
-        (quotaErr as any).status = 403;
-        throw quotaErr;
       }
 
       let memberUsed = Number(userData.generationsUsedThisMonth || 0);
@@ -3886,27 +3958,11 @@ export async function handleGeminiGenerate(
       const newTotal = previousTotal + 1;
       const nowIso = new Date().toISOString();
 
-      if (orgSnap.exists) {
-        transaction.update(orgRef, {
-          generationsUsedThisMonth: newOrgUsage,
-          billingResetDate: orgResetDate,
-          updatedAt: nowIso,
-        });
-      } else {
-        transaction.set(orgRef, {
-          id: orgId,
-          name: userData.organizationProfile?.orgName || `${userData.name || 'Personal'}'s Workspace`,
-          ownerId: userId,
-          memberIds: [userId],
-          planId,
-          seatLimit: getDefaultSeatLimit(planId),
-          generationsUsedThisMonth: newOrgUsage,
-          bonusGenerations: bonus,
-          billingResetDate: orgResetDate,
-          createdAt: userData.signupDate || nowIso,
-          updatedAt: nowIso,
-        });
-      }
+      transaction.update(orgRef, {
+        generationsUsedThisMonth: newOrgUsage,
+        billingResetDate: orgResetDate,
+        updatedAt: nowIso,
+      });
 
       transaction.set(
         userRef,
@@ -4268,6 +4324,13 @@ Write the complete deliverable now in full, ready to be reviewed by the marketin
             console.warn(`[Generation History Warning] Failed to save or prune history for org ${resolvedOrgId}:`, historyErr?.message);
           }
 
+          await logServerAudit(
+            'TOOL_GENERATION',
+            `Generated output with ${safeToolName}`,
+            { uid: userId, email: verifiedUser?.email, name: resolvedUserName },
+            userId
+          );
+
           sendEvent({
             done: true,
             modelUsed: MODEL_NAME,
@@ -4277,12 +4340,14 @@ Write the complete deliverable now in full, ready to be reviewed by the marketin
             memberGenerationsUsedThisMonth,
           });
         } else {
-          const errorMessage =
-            lastError?.name === 'TimeoutError' || lastError?.message === 'Generation took too long, please try again'
-              ? 'Generation took too long, please try again'
-              : lastError?.message || 'Failed to generate content. Please try again.';
+          const isTimeout =
+            lastError?.name === 'TimeoutError' ||
+            lastError?.message === 'Generation took too long, please try again';
+          const errorMessage = isTimeout
+            ? 'Generation took too long, please try again'
+            : GENERIC_SERVER_ERROR_MESSAGE;
 
-          console.error(`[Gemini Request] Returning error to client: ${errorMessage}`);
+          console.error('[Gemini Request] Generation failed:', lastError?.stack || lastError?.message || lastError);
           sendEvent({ error: errorMessage });
         }
       } catch (error: any) {
@@ -4291,7 +4356,7 @@ Write the complete deliverable now in full, ready to be reviewed by the marketin
         const errorMessage =
           error?.name === 'TimeoutError' || error?.message === 'Generation took too long, please try again'
             ? 'Generation took too long, please try again'
-            : `Gemini Generation Error: ${error?.message || 'Server error. Please try again.'}`;
+            : GENERIC_SERVER_ERROR_MESSAGE;
         sendEvent({ error: errorMessage });
       } finally {
         try {
@@ -4733,10 +4798,20 @@ if (process.env.SERVERLESS !== 'true') {
 
   // Public invite requests (landing page) & admin review
   app.post('/api/invite-requests', async (req, res) => {
-    const forwarded = req.headers['x-forwarded-for'];
+    const nfIp = req.headers['x-nf-client-connection-ip'];
     const clientIp =
-      typeof forwarded === 'string' ? forwarded.split(',')[0]?.trim() : req.ip || 'unknown';
+      typeof nfIp === 'string' && nfIp.trim()
+        ? nfIp.trim()
+        : Array.isArray(nfIp) && nfIp[0]?.trim()
+        ? nfIp[0].trim()
+        : req.ip || req.socket?.remoteAddress || 'unknown';
     const result = await handleCreateInviteRequest(req.body, clientIp);
+    res.status(result.status).json(result.data);
+  });
+
+  // Server-only Audit Log creation endpoint
+  app.post('/api/audit', async (req, res) => {
+    const result = await handleCreateAuditLog(req.headers.authorization, req.body);
     res.status(result.status).json(result.data);
   });
 
@@ -4895,6 +4970,14 @@ if (process.env.SERVERLESS !== 'true') {
   // Ensure unmatched /api/* requests never fall through to Vite/SPA HTML fallback
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'API endpoint not found' });
+  });
+
+  app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    console.error('[Express Unhandled Error]:', err?.stack || err?.message || err);
+    if (err?.type === 'entity.parse.failed' || err?.status === 400) {
+      return res.status(400).json({ error: 'Invalid request payload.' });
+    }
+    res.status(500).json({ error: GENERIC_SERVER_ERROR_MESSAGE });
   });
 
   // Vite or Static Serving

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ToolDefinition, InviteRequest, PlatformSettings } from '../types';
+import { ToolDefinition, PlatformSettings } from '../types';
 import { dataService } from '../services/dataService';
 import { APP_CONFIG } from '../config';
 import heroStudioImg from '../assets/images/hero_marketing_studio_1796753507656.jpg';
@@ -116,11 +116,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [reqOrg, setReqOrg] = useState('');
   const [reqWebsite, setReqWebsite] = useState('');
   const [reqNotes, setReqNotes] = useState('');
+  const [reqHoneypot, setReqHoneypot] = useState('');
   const [isSubmittingRequest, setIsSubmittingRequest] = useState(false);
   const [requestError, setRequestError] = useState<string | null>(null);
   const [submittedRequest, setSubmittedRequest] = useState<{
-    request: InviteRequest;
-    alreadyPending?: boolean;
+    name: string;
+    email: string;
+    organizationName: string;
+    message: string;
   } | null>(null);
 
   const filteredTools = useMemo(() => {
@@ -168,8 +171,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         organizationName: trimmedOrg,
         website: reqWebsite.trim(),
         notes: reqNotes.trim(),
+        websiteConfirm: reqHoneypot,
       });
-      setSubmittedRequest(res);
+      setSubmittedRequest({
+        name: trimmedName,
+        email: trimmedEmail,
+        organizationName: trimmedOrg,
+        message: res.message,
+      });
     } catch (err: any) {
       setRequestError(err?.message || 'Unable to submit your request right now. Please try again.');
     } finally {
@@ -185,6 +194,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     setReqOrg('');
     setReqWebsite('');
     setReqNotes('');
+    setReqHoneypot('');
   };
 
   return (
@@ -702,23 +712,18 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
                 <div className="space-y-2">
                   <h3 className="text-xl font-extrabold text-slate-900 font-heading">
-                    {submittedRequest.alreadyPending
-                      ? 'Your Invite Request Is Updated'
-                      : 'Invite Request Received'}
+                    Invite Request Received
                   </h3>
                   <p className="text-sm text-slate-600 leading-relaxed">
-                    Thank you, <strong className="text-slate-900">{submittedRequest.request.name}</strong>. We received the request for{' '}
-                    <strong className="text-slate-900">{submittedRequest.request.organizationName}</strong> and will review access for{' '}
-                    <strong className="font-mono text-slate-900">{submittedRequest.request.email}</strong>.
+                    Thank you, <strong className="text-slate-900">{submittedRequest.name}</strong>.{' '}
+                    {submittedRequest.message}
                   </p>
                 </div>
 
                 <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 flex flex-wrap items-center justify-between gap-2">
                   <span>
-                    Reference ID:{' '}
-                    <span className="font-mono font-bold text-slate-900 tabular-nums">
-                      {submittedRequest.request.id}
-                    </span>
+                    <strong className="text-slate-900">{submittedRequest.organizationName}</strong> ·{' '}
+                    <span className="font-mono text-slate-800">{submittedRequest.email}</span>
                   </span>
                   <span className="font-semibold text-amber-800">Status: Pending Review</span>
                 </div>
@@ -743,7 +748,23 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </div>
               </div>
             ) : (
-              <form onSubmit={handleRequestSubmit} className="space-y-4" noValidate>
+              <form onSubmit={handleRequestSubmit} className="relative space-y-4" noValidate>
+                <div
+                  className="absolute -left-[9999px] w-px h-px overflow-hidden opacity-0 pointer-events-none"
+                  aria-hidden="true"
+                >
+                  <label htmlFor="invite-req-fax">Leave this field empty</label>
+                  <input
+                    id="invite-req-fax"
+                    name="websiteConfirm"
+                    type="text"
+                    tabIndex={-1}
+                    autoComplete="off"
+                    value={reqHoneypot}
+                    onChange={(e) => setReqHoneypot(e.target.value)}
+                  />
+                </div>
+
                 <div className="flex items-center justify-between pb-3 border-b border-slate-100">
                   <div className="flex items-center gap-2">
                     <Mail className="w-4 h-4 text-rose-600" />

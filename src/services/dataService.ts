@@ -1165,7 +1165,8 @@ class DataService {
     organizationName: string;
     website?: string;
     notes?: string;
-  }): Promise<{ request: InviteRequest; alreadyPending?: boolean }> {
+    websiteConfirm?: string;
+  }): Promise<{ received: boolean; message: string }> {
     const res = await fetch('/api/invite-requests', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1177,8 +1178,11 @@ class DataService {
     }
     const data = await res.json();
     return {
-      request: data.request as InviteRequest,
-      alreadyPending: Boolean(data.alreadyPending),
+      received: Boolean(data.received ?? true),
+      message:
+        typeof data.message === 'string' && data.message.trim()
+          ? data.message
+          : 'Request received. Our team reviews every request and will email you when your account is ready.',
     };
   }
 
@@ -1726,12 +1730,14 @@ class DataService {
     action: string,
     details: string,
     targetUserId?: string,
-    metadata?: Record<string, any>
+    _metadata?: Record<string, any>
   ): void {
     const user = auth.currentUser;
-    const actorId = user?.uid || targetUserId || 'system';
-    const actorEmail = user?.email || 'system@mill.agency';
-    const actorName = user?.displayName || actorEmail.split('@')[0];
+    if (!user) return;
+
+    const actorId = user.uid;
+    const actorEmail = user.email || '';
+    const actorName = user.displayName || (actorEmail ? actorEmail.split('@')[0] : 'Member');
 
     const id = `log_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
     const entry: AuditLogEntry = {
@@ -1742,16 +1748,30 @@ class DataService {
       actorEmail,
       action,
       details,
-      targetUserId,
+      targetUserId: targetUserId || actorId,
     };
 
     this.cachedLogs.unshift(entry);
 
-    // Persist to Firestore
-    const path = `auditLogs/${id}`;
-    setDoc(doc(db, 'auditLogs', id), entry).catch((err) => {
-      console.warn('[Audit Log Write Warning]:', err?.message);
-    });
+    user
+      .getIdToken()
+      .then((token) =>
+        fetch('/api/audit', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            action,
+            details,
+            targetUserId: targetUserId || actorId,
+          }),
+        })
+      )
+      .catch((err) => {
+        console.warn('[Audit Log Request Warning]:', err?.message);
+      });
   }
 
   /* =========================================================================
