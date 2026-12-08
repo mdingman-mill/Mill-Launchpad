@@ -24,12 +24,28 @@ interface LandingPageProps {
   onGoogleSignIn: () => void;
 }
 
+const LANDING_TOOL_DESCRIPTIONS: Record<string, string> = {
+  'brand-foundations': 'Mission, positioning, value proposition, and three buyer profiles.',
+  'messaging-builder': 'Taglines, elevator pitches, and core messages with proof points.',
+  '90-day-plan': 'A week-by-week plan matched to your goals and budget.',
+  'social-generator': 'Posts for LinkedIn, Facebook, Instagram, and X, plus a four-week calendar.',
+  'email-writer': 'Welcome series, newsletters, and announcements with subject lines.',
+  'website-copy': 'Homepage, about page, and service copy, plus SEO titles and descriptions.',
+  'donor-appeal': 'Appeal letters and grant summaries for nonprofits.',
+  'pitch-launch': 'An investor pitch outline and launch announcements for startups.',
+  'keywords-content': 'Search terms grouped by intent, plus ten article ideas.',
+};
+
+const LANDING_WHY_IT_MATTERS: Record<string, string> = {
+  'brand-foundations': 'Clear positioning keeps your team aligned and your budget focused on the message that wins.',
+};
+
 const DELIVERABLE_OUTLINES: Record<string, string[]> = {
   'brand-foundations': [
-    'Strategic Positioning Statement calibrated for your market',
-    'Core Value Proposition & differentiation summary',
-    '3 detailed buyer or supporter personas with objections',
-    'Millennium Strategist Notes for team alignment',
+    'A positioning statement for your market.',
+    'Your value proposition and what sets you apart.',
+    'Three buyer or supporter profiles, including their objections.',
+    'Strategist Notes with next steps for your team.',
   ],
   'messaging-builder': [
     'Benefit-led tagline options and two-line contrast hooks',
@@ -188,19 +204,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               className="text-3xl sm:text-5xl lg:text-[3.25rem] font-extrabold text-slate-900 tracking-tight font-heading leading-[1.08]"
               style={{ textWrap: 'balance' }}
             >
-              Agency-Grade Marketing Strategy.{' '}
-              <span className="text-rose-600">Built for Your Team.</span>
+              Clear Marketing.{' '}
+              <span className="text-rose-600">Written the Millennium Way.</span>
             </h1>
 
             <p className="text-base sm:text-lg text-slate-600 max-w-2xl leading-relaxed">
-              Enter your brand profile once and generate positioning, messaging, 90-day campaigns, donor appeals, and SEO roadmaps written in Millennium Agency&apos;s house style—ready for client and leadership review.
+              Tell us about your organization once. Launchpad turns it into positioning, messaging, campaign plans, and website copy, built on Brand180, the same method Millennium uses with its clients.
             </p>
 
             {platformSettings.inviteOnlyMode && (
               <div className="p-4 bg-white border border-amber-200 rounded-xl text-xs text-amber-950 flex items-start gap-3 max-w-2xl">
                 <Lock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                 <p className="leading-relaxed">
-                  <strong>Invite-Only Access Active:</strong> Workspace access is currently provisioned by invitation. Request an invite below or sign in with Google if your organization already has an invitation.
+                  Launchpad is invite-only while we welcome our first teams. Request an invite, or sign in with Google if you already have one.
                 </p>
               </div>
             )}
@@ -249,25 +265,28 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     />
                   </svg>
                 )}
-                <span>{isSigningIn ? 'Signing in...' : 'Sign in with Google'}</span>
+                <span>{isSigningIn ? 'Signing in...' : 'Sign In with Google'}</span>
               </button>
             </div>
 
-            <div className="pt-2 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-slate-500 border-t border-slate-200 max-w-xl">
-              <span>9 Guided Tools</span>
+            <div className="pt-2 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-500 border-t border-slate-200 max-w-2xl">
+              <span>9 Marketing Tools</span>
               <span aria-hidden="true">·</span>
-              <span>Brand180 Framework</span>
+              <span>Built on Brand180</span>
               <span aria-hidden="true">·</span>
-              <span>Multi-Team Workspaces</span>
+              <span>Shared Team Libraries</span>
               <span aria-hidden="true">·</span>
-              <a
-                href={APP_CONFIG.AGENCY_CALENDLY_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-slate-700 hover:text-rose-700 font-semibold underline underline-offset-4 transition-colors"
-              >
-                Book a call with Linda Fanaras
-              </a>
+              <span>
+                Rather talk it through?{' '}
+                <a
+                  href={APP_CONFIG.AGENCY_CALENDLY_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-slate-700 hover:text-rose-700 font-semibold underline underline-offset-4 transition-colors"
+                >
+                  Book a call with Linda Fanaras.
+                </a>
+              </span>
             </div>
           </div>
 
@@ -286,19 +305,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <div className="w-full h-full min-h-[300px] bg-gradient-to-br from-slate-900 via-slate-800 to-rose-950 p-8 flex flex-col justify-between text-white">
                   <Rocket className="w-8 h-8 text-rose-400" />
                   <div className="space-y-2">
-                    <p className="text-sm font-bold font-heading">Brand180 Strategy Studio</p>
+                    <p className="text-sm font-bold font-heading">One Voice Across Every Channel</p>
                     <p className="text-xs text-slate-300 leading-relaxed">
-                      Structured positioning, messaging pillars, and 90-day campaigns built on one shared organization profile.
+                      Your website, emails, and social posts all start from the same brand profile, so your message stays consistent no matter who on your team is writing.
                     </p>
                   </div>
                 </div>
               )}
-              <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950/90 via-slate-950/55 to-transparent p-5 text-white">
+              <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950/95 via-slate-950/75 to-transparent p-5 text-white">
                 <p className="text-xs font-semibold text-rose-300">
-                  Millennium Agency Brand180 Standards
+                  One Voice Across Every Channel
                 </p>
-                <p className="text-sm font-bold mt-0.5">
-                  Consistent brand voice across every campaign, team, and deliverable.
+                <p className="text-xs sm:text-sm font-medium mt-1 leading-relaxed text-slate-100">
+                  Your website, emails, and social posts all start from the same brand profile, so your message stays consistent no matter who on your team is writing.
                 </p>
               </div>
             </div>
@@ -318,11 +337,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 className="text-2xl sm:text-4xl font-extrabold text-slate-900 font-heading tracking-tight"
                 style={{ textWrap: 'balance' }}
               >
-                From blank page to client-ready deliverables in three steps
+                From Blank Page to First Draft in Three Steps
               </h2>
             </div>
             <p className="lg:col-span-5 text-sm text-slate-600 leading-relaxed">
-              Generic AI prompts forget your audience, tone, and differentiators. Marketing Launchpad anchors every output to your organization profile and Millennium Agency&apos;s editorial rules.
+              Most marketing tools start from zero every time. Launchpad starts from your brand: who you serve, what makes you different, and how you sound.
             </p>
           </div>
 
@@ -330,30 +349,30 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div className="space-y-3">
               <span className="text-sm font-mono font-bold text-rose-600 tabular-nums">01.</span>
               <h3 className="text-lg font-bold text-slate-900 font-heading">
-                Capture Your Brand Foundation Once
+                Tell Us About Your Brand
               </h3>
               <p className="text-sm text-slate-600 leading-relaxed">
-                Define what your company delivers, your core buyers or supporters, your 6-month goals, and your voice traits. Every workspace tool reads that profile automatically.
+                What you do, who you serve, your goals for the next six months, and how you want to sound. Every tool uses it.
               </p>
             </div>
 
             <div className="space-y-3">
               <span className="text-sm font-mono font-bold text-rose-600 tabular-nums">02.</span>
               <h3 className="text-lg font-bold text-slate-900 font-heading">
-                Generate Work in Millennium&apos;s Style
+                Pick a Tool. Answer a Few Questions.
               </h3>
               <p className="text-sm text-slate-600 leading-relaxed">
-                Pick a tool, answer two or three focused questions, and stream structured copy free of empty hype—complete with bracketed proof prompts and practical Strategist Notes.
+                Two or three focused questions per tool. You get clear, organized copy with no filler, and marked spots where your proof belongs.
               </p>
             </div>
 
             <div className="space-y-3">
               <span className="text-sm font-mono font-bold text-rose-600 tabular-nums">03.</span>
               <h3 className="text-lg font-bold text-slate-900 font-heading">
-                Refine, Share with Teams, and Export
+                Edit, Share, and Download
               </h3>
               <p className="text-sm text-slate-600 leading-relaxed">
-                Edit outputs inline, save them to your team library, copy assets between workspaces, and export clean Word (.docx), Markdown, or PDF activity reports.
+                Refine your drafts, save them to your team library, and download Word or PDF files ready for review.
               </p>
             </div>
           </div>
@@ -366,15 +385,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       <section id="tools" className="scroll-mt-28 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 sm:py-24 space-y-10">
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
           <div className="space-y-2 max-w-2xl">
-            <p className="text-xs font-bold text-rose-600">Capabilities &amp; Tools</p>
+            <p className="text-xs font-bold text-rose-600">The Tools</p>
             <h2
               className="text-2xl sm:text-4xl font-extrabold text-slate-900 font-heading tracking-tight"
               style={{ textWrap: 'balance' }}
             >
-              Nine specialized marketing tools built on one shared brief
+              Nine Tools. One Brand Profile.
             </h2>
             <p className="text-sm text-slate-600 leading-relaxed">
-              Select any category or tool below to inspect the guided inputs you provide and the structured deliverable your team receives.
+              Choose a tool to see what you enter and what you get back.
             </p>
           </div>
 
@@ -463,14 +482,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   {activeTool.name}
                 </h3>
                 <p className="text-sm text-slate-600 leading-relaxed">
-                  {activeTool.description}
+                  {LANDING_TOOL_DESCRIPTIONS[activeTool.id] || activeTool.description}
                 </p>
               </div>
 
               <div className="space-y-2">
                 <p className="text-xs font-bold text-slate-900">Why It Matters</p>
                 <p className="text-sm text-slate-600 leading-relaxed">
-                  {activeTool.whyThisMatters}
+                  {LANDING_WHY_IT_MATTERS[activeTool.id] || activeTool.whyThisMatters}
                 </p>
               </div>
 
@@ -502,13 +521,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
               <div className="pt-4 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <p className="text-xs text-slate-500">
-                  Automatically applies your saved organization profile and Millennium&apos;s House Style Guide.
+                  Uses your saved brand profile automatically.
                 </p>
                 <a
                   href="#request-invite"
                   className="inline-flex items-center gap-1.5 text-xs font-bold text-rose-600 hover:text-rose-700 whitespace-nowrap shrink-0"
                 >
-                  <span>Request invite to run this tool</span>
+                  <span>Request an Invite to Try This Tool</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </a>
               </div>
@@ -538,9 +557,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   <div className="w-full h-full min-h-[280px] p-8 flex flex-col justify-between bg-slate-950">
                     <FileText className="w-8 h-8 text-rose-400" />
                     <div className="space-y-2">
-                      <p className="text-sm font-bold font-heading">Shared Brand Governance</p>
+                      <p className="text-sm font-bold font-heading">Written the Millennium Way</p>
                       <p className="text-xs text-slate-300 leading-relaxed">
-                        Collaborate across client and internal workspaces with consistent voice standards and clean document exports.
+                        Reader first, plain language, real proof.
                       </p>
                     </div>
                   </div>
@@ -551,45 +570,45 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             {/* Right Asymmetric Feature Grid */}
             <div className="lg:col-span-7 flex flex-col justify-center space-y-8">
               <div className="space-y-2">
-                <p className="text-xs font-bold text-rose-400">Built for Collaboration &amp; Standards</p>
+                <p className="text-xs font-bold text-rose-400">Why Launchpad</p>
                 <h2
                   className="text-2xl sm:text-4xl font-extrabold font-heading tracking-tight"
                   style={{ textWrap: 'balance' }}
                 >
-                  Everything required to take strategy from draft to client review
+                  Built for Teams That Need to Get It Right
                 </h2>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-2">
                 <div className="p-5 rounded-xl bg-slate-800/60 border border-slate-700/80 space-y-2">
                   <Layers className="w-5 h-5 text-rose-400" />
-                  <h3 className="text-base font-bold font-heading">Millennium House Style</h3>
+                  <h3 className="text-base font-bold font-heading">Written the Millennium Way</h3>
                   <p className="text-xs text-slate-300 leading-relaxed">
-                    Follows Brand180 strategy rules—reader goals first, plain language, concrete proof placeholders, zero fabricated stats, and closing Strategist Notes.
+                    Reader first, plain language, real proof. Launchpad never makes up statistics. Where proof belongs, it marks the spot for you to fill in, and every draft ends with Strategist Notes on how to use it.
                   </p>
                 </div>
 
                 <div className="p-5 rounded-xl bg-slate-800/60 border border-slate-700/80 space-y-2">
                   <Users className="w-5 h-5 text-rose-400" />
-                  <h3 className="text-base font-bold font-heading">Multi-Team Workspaces</h3>
+                  <h3 className="text-base font-bold font-heading">Work Across Teams</h3>
                   <p className="text-xs text-slate-300 leading-relaxed">
-                    Belong to up to 10 teams with instant switching, owner and member roles, pending invite controls, and shared team brand profiles.
+                    Join up to 10 teams and switch between them in one click. Each team keeps its own brand profile, members, and library.
                   </p>
                 </div>
 
                 <div className="p-5 rounded-xl bg-slate-800/60 border border-slate-700/80 space-y-2">
                   <FileText className="w-5 h-5 text-rose-400" />
-                  <h3 className="text-base font-bold font-heading">Library &amp; Word Exports</h3>
+                  <h3 className="text-base font-bold font-heading">A Library Your Team Shares</h3>
                   <p className="text-xs text-slate-300 leading-relaxed">
-                    Save and edit deliverables inside your team library, copy items across teams, and download formatted Word (.docx) files or Markdown in one click.
+                    Save, edit, and reuse drafts. Copy work between teams, and download Word or Markdown files.
                   </p>
                 </div>
 
                 <div className="p-5 rounded-xl bg-slate-800/60 border border-slate-700/80 space-y-2">
                   <Calendar className="w-5 h-5 text-rose-400" />
-                  <h3 className="text-base font-bold font-heading">12-Month History &amp; Audit PDF</h3>
+                  <h3 className="text-base font-bold font-heading">A Record of Your Work</h3>
                   <p className="text-xs text-slate-300 leading-relaxed">
-                    Every generation is recorded for 12 months with instant tool re-runs and formatted PDF activity reports for stakeholders.
+                    Every draft is kept for 12 months. Rerun any tool in one click, or download an activity report for leadership.
                   </p>
                 </div>
               </div>
@@ -625,10 +644,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 className="text-2xl sm:text-4xl font-extrabold text-slate-900 font-heading tracking-tight"
                 style={{ textWrap: 'balance' }}
               >
-                Request an Invite for Your Organization
+                Request an Invite
               </h2>
               <p className="text-sm text-slate-600 leading-relaxed">
-                Share a few details about your organization and what you are building next. Millennium Agency reviews requests directly and sends an activation link to your email.
+                Tell us a little about your organization. Our team reviews every request and emails you when your account is ready.
               </p>
             </div>
 
@@ -636,9 +655,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <div className="flex items-start gap-3">
                 <CheckCircle2 className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
                 <div>
-                  <p className="font-bold text-slate-900">Direct Agency Review</p>
+                  <p className="font-bold text-slate-900">Reviewed by Our Team</p>
                   <p className="mt-0.5 leading-relaxed">
-                    Every invitation request is reviewed by the Millennium Agency team—no automated spam loops.
+                    A real person at Millennium reads every request.
                   </p>
                 </div>
               </div>
@@ -646,9 +665,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <div className="flex items-start gap-3">
                 <CheckCircle2 className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
                 <div>
-                  <p className="font-bold text-slate-900">Google Sign-In Ready</p>
+                  <p className="font-bold text-slate-900">Sign In with Google</p>
                   <p className="mt-0.5 leading-relaxed">
-                    Once approved, sign in with your Google account using the email you submitted—no separate password to manage.
+                    Use the email you submitted. No new password to remember.
                   </p>
                 </div>
               </div>
@@ -656,18 +675,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <div className="flex items-start gap-3">
                 <CheckCircle2 className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
                 <div>
-                  <p className="font-bold text-slate-900">Optional Strategy Consultation</p>
+                  <p className="font-bold text-slate-900">Rather Talk First?</p>
                   <p className="mt-0.5 leading-relaxed">
-                    Prefer to walk through your goals live?{' '}
                     <a
                       href={APP_CONFIG.AGENCY_CALENDLY_URL}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="text-rose-600 hover:text-rose-700 font-bold underline underline-offset-2"
                     >
-                      Schedule a call with Linda Fanaras
-                    </a>
-                    .
+                      Book a call with Linda Fanaras
+                    </a>{' '}
+                    to walk through your goals.
                   </p>
                 </div>
               </div>
@@ -730,7 +748,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   <div className="flex items-center gap-2">
                     <Mail className="w-4 h-4 text-rose-600" />
                     <h3 className="text-base font-bold text-slate-900 font-heading">
-                      Invitation Request Form
+                      Request an Invite
                     </h3>
                   </div>
                   <span className="text-[11px] text-slate-500">* Required fields</span>
@@ -783,7 +801,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label htmlFor="invite-req-org" className="block text-xs font-bold text-slate-700 mb-1.5">
-                      Organization / Company <span className="text-rose-600">*</span>
+                      Organization <span className="text-rose-600">*</span>
                     </label>
                     <input
                       id="invite-req-org"
@@ -799,7 +817,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
                   <div>
                     <label htmlFor="invite-req-website" className="block text-xs font-bold text-slate-700 mb-1.5">
-                      Website (Optional)
+                      Website (optional)
                     </label>
                     <input
                       id="invite-req-website"
@@ -815,7 +833,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
                 <div>
                   <label htmlFor="invite-req-notes" className="block text-xs font-bold text-slate-700 mb-1.5">
-                    What marketing priorities are you focusing on? (Optional)
+                    What are you working on next? (optional)
                   </label>
                   <textarea
                     id="invite-req-notes"
@@ -830,7 +848,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
                 <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <p className="text-[11px] text-slate-500 leading-relaxed">
-                    Already invited?{' '}
+                    Already have an invite?{' '}
                     <button
                       type="button"
                       onClick={onGoogleSignIn}
@@ -853,7 +871,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       </>
                     ) : (
                       <>
-                        <span>Submit Invite Request</span>
+                        <span>Request an Invite</span>
                         <ArrowRight className="w-4 h-4" />
                       </>
                     )}
