@@ -184,10 +184,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       toolName: item.toolName,
       title: extractTitleFromRecord(item),
       content: item.output,
-      tags: [
-        ...(toolDef?.category ? [toolDef.category] : []),
-        user.organizationProfile?.type || 'Startup',
-      ],
+      tags: toolDef?.category ? [toolDef.category] : [],
       userInputs: item.inputs || {},
     });
 

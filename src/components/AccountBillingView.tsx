@@ -412,9 +412,6 @@ export const AccountBillingView: React.FC<AccountBillingViewProps> = ({
   const seatsUsed = members.length + pendingTeamInvites.length;
   const isAtSeatLimit = seatsUsed >= seatLimit;
 
-  const isNonprofit = (user.organizationProfile?.type || activeWorkspaceOrg?.type) === 'Nonprofit';
-  const hasDiscount = isNonprofit && user.nonprofitDiscountApproved;
-
   const orderedTeams = useMemo(() => {
     const list = [...localTeams];
     list.sort((a, b) => {
@@ -1162,11 +1159,6 @@ export const AccountBillingView: React.FC<AccountBillingViewProps> = ({
                           Unlimited Quota
                         </span>
                       )}
-                      {hasDiscount && !inviteOnlyMode && (
-                        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
-                          Nonprofit 25% Off Active
-                        </span>
-                      )}
                     </h3>
                     <p className="text-xs text-slate-500 mt-1">{plan?.description}</p>
                   </div>
@@ -1909,29 +1901,13 @@ export const AccountBillingView: React.FC<AccountBillingViewProps> = ({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100">
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100 sm:col-span-2">
                 <span className="text-[10px] font-bold uppercase text-slate-400">Organization Name</span>
                 <p className="font-bold text-slate-900 mt-1">
                   {user.organizationProfile?.orgName || activeWorkspaceOrg?.name || 'Not configured yet'}
                 </p>
                 <p className="text-slate-500 mt-0.5">
                   {user.organizationProfile?.website || activeWorkspaceOrg?.website || 'No website provided'}
-                </p>
-              </div>
-
-              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100">
-                <span className="text-[10px] font-bold uppercase text-slate-400">Organization Category</span>
-                <p className="font-bold text-slate-900 mt-1">
-                  {user.organizationProfile?.type || activeWorkspaceOrg?.type || 'Startup'}
-                </p>
-                <p className="text-slate-500 mt-0.5">
-                  {isNonprofit
-                    ? inviteOnlyMode
-                      ? 'Registered 501(c)(3) Nonprofit'
-                      : hasDiscount
-                      ? '25% Nonprofit discount approved'
-                      : 'Nonprofit pending discount approval'
-                    : 'Early-stage commercial startup'}
                 </p>
               </div>
 

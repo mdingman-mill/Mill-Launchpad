@@ -181,7 +181,7 @@ export const Header: React.FC<HeaderProps> = ({
       <div className="bg-slate-50/90 border-b border-slate-200/80">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-11 flex items-center justify-between gap-3">
           <p className="hidden sm:block text-[11px] font-medium text-slate-500 truncate">
-            AI Marketing Suite for Nonprofits &amp; Startups
+            AI Marketing Strategy &amp; Content Suite
           </p>
 
           <nav aria-label="Secondary navigation" className="flex items-center gap-2.5 sm:gap-3 ml-auto">
@@ -374,12 +374,12 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
 
             <div className={currentUser ? 'hidden lg:block' : 'block'}>
-              <div className="flex items-center gap-1.5">
-                <span className="font-extrabold text-sm xl:text-base text-slate-900 tracking-tight font-heading whitespace-nowrap">
-                  Millennium Agency
+              <div className="flex flex-col leading-tight">
+                <span className="font-extrabold text-sm text-slate-900 tracking-tight font-heading whitespace-nowrap">
+                  Marketing Launchpad
                 </span>
-                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-rose-50 text-rose-700 border border-rose-200 shrink-0">
-                  Launchpad
+                <span className="text-[10px] font-semibold text-slate-500 whitespace-nowrap">
+                  by Millennium Agency
                 </span>
               </div>
             </div>

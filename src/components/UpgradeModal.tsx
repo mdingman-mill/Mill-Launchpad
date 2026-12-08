@@ -1,7 +1,7 @@
 import React from 'react';
 import { User, Plan, PlanId } from '../types';
 import { billingService } from '../services/billingService';
-import { Check, Sparkles, X, ShieldCheck, Zap, HeartHandshake, Lock } from 'lucide-react';
+import { Check, Sparkles, X, ShieldCheck, Zap, Lock } from 'lucide-react';
 
 interface UpgradeModalProps {
   user: User;
@@ -23,8 +23,6 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
   if (!isOpen || inviteOnlyMode) return null;
 
   const plans = billingService.getPlans().filter((p) => p.id !== 'complimentary');
-  const isNonprofit = user.organizationProfile?.type === 'Nonprofit';
-  const hasDiscount = isNonprofit && user.nonprofitDiscountApproved;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-xs overflow-y-auto">
@@ -47,7 +45,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
 
           <div className="flex items-center justify-center gap-2 text-rose-600 font-bold text-xs uppercase tracking-widest mb-1">
             <Sparkles className="w-4 h-4" />
-            <span>Millennium Agency Launchpad Plans</span>
+            <span>Marketing Launchpad by Millennium Agency Plans</span>
           </div>
 
           <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 font-heading">
@@ -57,28 +55,19 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
             Unlock high-volume AI generations, unlimited library storage, and collaborative team seats tailored for mission-driven leaders.
           </p>
 
-          {inviteOnlyMode ? (
+          {inviteOnlyMode && (
             <div className="mt-4 inline-flex items-center gap-2 px-3.5 py-1.5 bg-amber-50 text-amber-900 border border-amber-200 rounded-full text-xs font-semibold">
               <Lock className="w-4 h-4 text-amber-600" />
               <span>Invite-Only Mode is active — Paid plans are currently disabled.</span>
             </div>
-          ) : isNonprofit ? (
-            <div className="mt-4 inline-flex items-center gap-2 px-3.5 py-1.5 bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-full text-xs font-semibold">
-              <HeartHandshake className="w-4 h-4 text-emerald-600" />
-              <span>
-                {hasDiscount
-                  ? 'Nonprofit 25% discount is active on all paid tiers!'
-                  : 'Nonprofit organization detected. Admin approval enables 25% off paid plans.'}
-              </span>
-            </div>
-          ) : null}
+          )}
         </div>
 
         {/* Plans Grid */}
         <div className="p-6 sm:p-8 grid grid-cols-1 md:grid-cols-3 gap-6">
           {plans.map((plan) => {
             const isCurrent = user.planId === plan.id;
-            const price = hasDiscount ? plan.priceNonprofit : plan.price;
+            const price = plan.price;
 
             return (
               <div
@@ -110,9 +99,6 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                   <div className="mb-6 flex items-baseline gap-1.5">
                     <span className="text-3xl font-extrabold text-slate-900">${price}</span>
                     <span className="text-xs text-slate-500 font-medium">/ month</span>
-                    {hasDiscount && plan.price > 0 && (
-                      <span className="text-xs text-slate-400 line-through ml-1.5">${plan.price}</span>
-                    )}
                   </div>
 
                   <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 mb-6 flex items-center gap-2">

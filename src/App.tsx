@@ -416,7 +416,7 @@ export default function App() {
           <div className="py-12 sm:py-24 text-center max-w-3xl mx-auto space-y-8 animate-in fade-in duration-300">
             <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-rose-50 text-rose-700 text-xs font-bold border border-rose-200 shadow-xs">
               <Sparkles className="w-4 h-4 text-rose-600" />
-              <span>Millennium Agency Client Marketing Suite</span>
+              <span>Marketing Launchpad by Millennium Agency</span>
             </div>
 
             <div className="space-y-4">
@@ -426,7 +426,7 @@ export default function App() {
               </h1>
 
               <p className="text-base sm:text-lg text-slate-600 max-w-2xl mx-auto leading-relaxed">
-                Welcome to Millennium Agency Launchpad. Sign in with your Google account to access your organization's tailored brand foundations, messaging toolkits, and 90-day execution plans.
+                Welcome to Marketing Launchpad by Millennium Agency. Sign in with your Google account to access your organization's tailored brand foundations, messaging toolkits, and 90-day execution plans.
               </p>
             </div>
 
@@ -495,7 +495,7 @@ export default function App() {
                 <div className="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center font-bold">
                   1
                 </div>
-                <h3 className="font-bold text-slate-900 text-base">One Profile, 8 Tools</h3>
+                <h3 className="font-bold text-slate-900 text-base">One Profile, All Tools</h3>
                 <p className="text-xs text-slate-500 leading-relaxed">
                   Enter your mission and audience once. Every tool generates cohesive brand assets tailored for your organization.
                 </p>
@@ -505,9 +505,9 @@ export default function App() {
                 <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold">
                   2
                 </div>
-                <h3 className="font-bold text-slate-900 text-base">Nonprofit & Startup Tracks</h3>
+                <h3 className="font-bold text-slate-900 text-base">Full Marketing &amp; Growth Suite</h3>
                 <p className="text-xs text-slate-500 leading-relaxed">
-                  Dedicated Donor Appeals & Grant narratives for 501(c)(3)s, and investor pitch scripts for fast-moving startups.
+                  Strategy, campaigns, and SEO alongside dedicated donor appeals, grant narratives, and investor pitch tools.
                 </p>
               </div>
 
@@ -520,8 +520,8 @@ export default function App() {
                 </h3>
                 <p className="text-xs text-slate-500 leading-relaxed">
                   {platformSettings.inviteOnlyMode
-                    ? 'Access is provisioned by invitation from Millennium Agency with complimentary Launchpad entitlements.'
-                    : 'Get 50 complimentary generations every month with all 8 tools included and save deliverables to your library.'}
+                    ? 'Access is provisioned by invitation from Millennium Agency with complimentary Marketing Launchpad entitlements.'
+                    : 'Get 50 complimentary generations every month with all 9 tools included and save deliverables to your library.'}
                 </p>
               </div>
             </div>

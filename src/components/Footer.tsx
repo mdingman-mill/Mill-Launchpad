@@ -14,11 +14,11 @@ export const Footer: React.FC = () => {
                 M
               </div>
               <span className="font-extrabold text-white tracking-tight font-heading text-sm">
-                Millennium Agency Launchpad
+                Marketing Launchpad by Millennium Agency
               </span>
             </div>
             <p className="text-slate-400 text-[11px]">
-              Empowering purpose-driven nonprofits and high-velocity startups with guided marketing excellence.
+              Empowering mission-driven organizations and growing teams with guided marketing excellence.
             </p>
           </div>
 
@@ -51,7 +51,7 @@ export const Footer: React.FC = () => {
           <div className="text-center md:text-right text-[11px] text-slate-400">
             <p className="font-semibold text-slate-200">Powered by Millennium Agency.</p>
             <p className="text-slate-500 text-[10px] mt-0.5">
-              Client Growth Portal • Nonprofit &amp; Startup Suite
+              Client Growth Portal
             </p>
           </div>
         </div>

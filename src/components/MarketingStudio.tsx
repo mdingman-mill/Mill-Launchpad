@@ -12,7 +12,6 @@ import {
   ArrowLeft,
   Lightbulb,
   Building2,
-  HeartHandshake,
   Search,
   AlertTriangle,
   Compass,
@@ -67,13 +66,11 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
   onToolCompleted,
 }) => {
   const tools = dataService.getTools();
-  const userOrgType = user.organizationProfile?.type || 'Startup';
 
   // Navigation state: either viewing all tool cards ('catalog') or working inside a tool ('workspace')
   const [activeToolId, setActiveToolId] = useState<string | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState('');
-  const [showAllSpecialized, setShowAllSpecialized] = useState(false);
 
   // Active Tool Workspace state
   const activeTool = tools.find((t) => t.id === activeToolId) || null;
@@ -96,7 +93,6 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
     user.organizationProfile?.brandTone?.join(' & ') ||
     organization?.brandTone?.join(' & ') ||
     'Professional';
-  const effectiveOrgType = user.organizationProfile?.type || organization?.type || 'Startup';
 
   const effectivePlanId = organization?.planId || user.planId;
   const plan = billingService.getPlanById(effectivePlanId);
@@ -296,7 +292,7 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
       toolName: activeTool.name,
       title: outputTitle.trim() || `${activeTool.name} Output`,
       content: output,
-      tags: [activeTool.category, user.organizationProfile?.type || 'Startup'],
+      tags: [activeTool.category],
       userInputs: toolInputs,
     });
 
@@ -354,11 +350,11 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
       </head>
       <body>
         <h1>${safeTitle}</h1>
-        <p><em>Generated with Millennium Agency Launchpad (${safeTool}) for ${safeOrg}</em></p>
+        <p><em>Generated with Marketing Launchpad by Millennium Agency (${safeTool}) for ${safeOrg}</em></p>
         <hr/>
         <div>${formattedBodyHtml}</div>
         <div class="footer">
-          Generated for ${safeOrg} by Millennium Agency • https://mill.agency
+          Generated for ${safeOrg} with Marketing Launchpad by Millennium Agency • https://mill.agency
         </div>
       </body>
       </html>
@@ -374,9 +370,6 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
 
   // Filter tools for the catalog view
   const filteredTools = tools.filter((tool) => {
-    if (tool.forOrgType && !showAllSpecialized && tool.forOrgType !== userOrgType) {
-      return false;
-    }
     if (selectedCategory !== 'All' && tool.category !== selectedCategory) {
       return false;
     }
@@ -417,8 +410,14 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
                   <span>{activeTool.name}</span>
                 </span>
                 {activeTool.forOrgType && (
-                  <span className="text-[10px] font-semibold text-slate-500">
-                    · {activeTool.forOrgType} Only
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border whitespace-nowrap ${
+                      activeTool.forOrgType === 'Nonprofit'
+                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                        : 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                    }`}
+                  >
+                    {activeTool.forOrgType === 'Nonprofit' ? 'For Nonprofits' : 'For Startups'}
                   </span>
                 )}
               </div>
@@ -583,7 +582,7 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
                 <div className="space-y-1.5 text-slate-600 text-[11px]">
                   <p>
                     <strong className="text-slate-800">Org:</strong>{' '}
-                    {effectiveOrgName} ({effectiveOrgType})
+                    {effectiveOrgName}
                   </p>
                   <p>
                     <strong className="text-slate-800">Mission:</strong>{' '}
@@ -845,7 +844,7 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
           <div className="relative overflow-hidden rounded-3xl bg-slate-900 text-white p-6 sm:p-10 shadow-xl border border-slate-800">
             <div className="relative z-10 max-w-2xl">
               <span className="text-xs font-bold text-rose-400 uppercase tracking-widest block mb-2">
-                Millennium Agency Marketing Suite
+                Marketing Launchpad by Millennium Agency
               </span>
 
               <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight font-heading">
@@ -969,21 +968,10 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
                   className="w-full pl-9 pr-3 py-1.5 text-xs rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-rose-500"
                 />
               </div>
-
-              <button
-                onClick={() => setShowAllSpecialized(!showAllSpecialized)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap ${
-                  showAllSpecialized
-                    ? 'bg-purple-50 text-purple-800 border-purple-200'
-                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                }`}
-              >
-                {showAllSpecialized ? 'All Tools' : `${userOrgType} View`}
-              </button>
             </div>
           </div>
 
-          {/* The 8 Marketing Tools Cards */}
+          {/* All Marketing Tools Cards */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {filteredTools.map((tool) => (
               <div
@@ -992,15 +980,21 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
                 className="bg-white rounded-2xl p-6 border border-slate-200 hover:border-slate-400/80 shadow-xs hover:shadow-md transition-all flex flex-col justify-between cursor-pointer group"
               >
                 <div>
-                  <div className="flex items-center justify-between mb-3">
+                  <div className="flex items-center justify-between gap-2 mb-3">
                     <div className="flex items-center gap-1.5 text-xs font-bold text-slate-500">
                       {CATEGORY_ICONS[tool.category]}
                       <span>{tool.category}</span>
                     </div>
 
                     {tool.forOrgType && (
-                      <span className="text-[10px] font-semibold text-slate-500">
-                        {tool.forOrgType} Only
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border whitespace-nowrap ${
+                          tool.forOrgType === 'Nonprofit'
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                            : 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                        }`}
+                      >
+                        {tool.forOrgType === 'Nonprofit' ? 'For Nonprofits' : 'For Startups'}
                       </span>
                     )}
                   </div>

@@ -2,7 +2,7 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * Millennium Agency Launchpad Configuration
+ * Marketing Launchpad by Millennium Agency Configuration
  * Configured for multi-user production environment with Firebase Authentication & Firestore.
  */
 

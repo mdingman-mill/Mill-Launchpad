@@ -4,6 +4,8 @@ import {
   handleHealthCheck,
   handleGetPublicSettings,
   handleUpdatePlatformSettings,
+  handleGetAgencySettings,
+  handleUpdateAgencySettings,
   handleGetPublicPlans,
   handleUpdatePlanSettings,
   handleAuthSync,
@@ -86,6 +88,24 @@ export default async (req: Request): Promise<Response> => {
     if (method === 'POST' && pathname === '/api/admin/settings') {
       const body = await req.json().catch(() => ({}));
       const result = await handleUpdatePlatformSettings(authHeader, body);
+      return new Response(JSON.stringify(result.data), {
+        status: result.status,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+
+    // 1c-2. Super admin get & update agency settings (House Style Guide)
+    if (method === 'GET' && pathname === '/api/admin/agency-settings') {
+      const result = await handleGetAgencySettings(authHeader);
+      return new Response(JSON.stringify(result.data), {
+        status: result.status,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+
+    if (method === 'POST' && pathname === '/api/admin/agency-settings') {
+      const body = await req.json().catch(() => ({}));
+      const result = await handleUpdateAgencySettings(authHeader, body);
       return new Response(JSON.stringify(result.data), {
         status: result.status,
         headers: { 'Content-Type': 'application/json', ...corsHeaders },

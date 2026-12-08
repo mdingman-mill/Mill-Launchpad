@@ -159,6 +159,22 @@
         "updatedByEmail": { "type": "string", "format": "email", "description": "Email of super admin who updated plans" }
       },
       "required": ["id", "plans", "updatedAt"]
+    },
+    "AgencySettings": {
+      "title": "AgencySettings",
+      "description": "Agency configuration and House Style Guide stored at settings/agency",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Document identifier (agency)" },
+        "agencyName": { "type": "string", "description": "Agency display name" },
+        "bookingUrl": { "type": "string", "description": "Agency consultation booking link" },
+        "contactEmail": { "type": "string", "format": "email", "description": "Agency contact email" },
+        "houseStyleGuide": { "type": "string", "description": "Millennium Agency House Style Guide appended to systemInstruction" },
+        "updatedAt": { "type": "string", "description": "Last updated timestamp" },
+        "updatedBy": { "type": "string", "description": "UID of super admin who updated agency settings" },
+        "updatedByEmail": { "type": "string", "format": "email", "description": "Email of super admin who updated agency settings" }
+      },
+      "required": ["id", "houseStyleGuide", "updatedAt"]
     }
   },
   "firestore": {

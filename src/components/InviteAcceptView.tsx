@@ -143,7 +143,7 @@ export const InviteAcceptView: React.FC<InviteAcceptViewProps> = ({
           onClick={onContinueToApp}
           className="w-full py-3 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl transition-all"
         >
-          Return to Launchpad
+          Return to Marketing Launchpad
         </button>
       </div>
     );
@@ -167,7 +167,7 @@ export const InviteAcceptView: React.FC<InviteAcceptViewProps> = ({
             You've Been Invited
           </h1>
           <p className="text-xs sm:text-sm text-slate-300 max-w-md mx-auto">
-            Millennium Agency has invited you to access the Launchpad Marketing Suite with full Complimentary benefits.
+            Millennium Agency has invited you to access Marketing Launchpad by Millennium Agency with full Complimentary benefits.
           </p>
         </div>
 
@@ -236,7 +236,7 @@ export const InviteAcceptView: React.FC<InviteAcceptViewProps> = ({
                 onClick={onContinueToApp}
                 className="px-4 py-2 bg-slate-900 text-white text-xs font-bold rounded-xl"
               >
-                Go to Launchpad Home
+                Go to Marketing Launchpad Home
               </button>
             </div>
           ) : isExpired ? (
@@ -254,7 +254,7 @@ export const InviteAcceptView: React.FC<InviteAcceptViewProps> = ({
                 onClick={onContinueToApp}
                 className="px-4 py-2 bg-slate-900 text-white text-xs font-bold rounded-xl"
               >
-                Go to Launchpad Home
+                Go to Marketing Launchpad Home
               </button>
             </div>
           ) : (claimedSuccess || isAlreadyAccepted) && isEmailMatching ? (
@@ -275,7 +275,7 @@ export const InviteAcceptView: React.FC<InviteAcceptViewProps> = ({
                 onClick={onContinueToApp}
                 className="w-full py-3.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl flex items-center justify-center gap-2 transition-all shadow-md cursor-pointer"
               >
-                <span>Enter Millennium Launchpad</span>
+                <span>Enter Marketing Launchpad by Millennium Agency</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>

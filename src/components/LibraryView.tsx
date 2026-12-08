@@ -318,11 +318,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       </head>
       <body>
         <h1>${safeTitle}</h1>
-        <p><em>Generated with Millennium Agency Launchpad (${safeTool}) on ${new Date(item.createdAt).toLocaleDateString()}</em></p>
+        <p><em>Generated with Marketing Launchpad by Millennium Agency (${safeTool}) on ${new Date(item.createdAt).toLocaleDateString()}</em></p>
         <hr/>
         <div>${formattedBodyHtml}</div>
         <div class="footer">
-          Generated for ${safeOrg} by Millennium Agency Launchpad • https://mill.agency
+          Generated for ${safeOrg} with Marketing Launchpad by Millennium Agency • https://mill.agency
         </div>
       </body>
       </html>

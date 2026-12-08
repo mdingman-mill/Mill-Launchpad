@@ -9,7 +9,7 @@ export type MarketingBudget = 'None' | 'Under $500/month' | '$500 to $2,000/mont
 export interface OrganizationProfile {
   orgName: string;
   website?: string;
-  type: OrganizationType;
+  type?: OrganizationType;
   whatTheyDo: string;
   targetAudience: string;
   goals: string[];
@@ -264,6 +264,8 @@ export interface AgencySettings {
   bookingUrl: string;
   openSignup: boolean;
   contactEmail: string;
+  houseStyleGuide: string;
+  updatedAt?: string;
 }
 
 export interface PlatformSettings {

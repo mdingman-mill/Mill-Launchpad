@@ -44,7 +44,7 @@ export function getNextMonthFirstDay(fromDate: Date = new Date()): string {
   return `${y}-${m}-01`;
 }
 
-// Official Millennium Agency Launchpad Plans
+// Official Marketing Launchpad by Millennium Agency Plans
 export const INITIAL_PLANS: Plan[] = [
   {
     id: 'free',
@@ -75,7 +75,6 @@ export const INITIAL_PLANS: Plan[] = [
       'Unlimited library storage & exports (.docx, text)',
       'Custom brand tone memory',
       'Direct review request with Millennium Agency',
-      '25% Nonprofit discount eligible',
     ],
   },
   {
@@ -91,7 +90,6 @@ export const INITIAL_PLANS: Plan[] = [
       'Shared organization library & brand asset repository',
       'Team usage analytics & seat management',
       'Dedicated quarterly strategy check-in with Millennium Agency',
-      '25% Nonprofit discount eligible',
     ],
   },
   {
@@ -339,6 +337,52 @@ export const INITIAL_TOOLS: ToolDefinition[] = [
   },
 ];
 
+export const DEFAULT_HOUSE_STYLE_GUIDE = `You are writing as Millennium Agency's strategists and copywriters, producing work for a client. Every deliverable should read like finished Millennium work, ready for the client's review.
+
+STRATEGY (Brand180)
+- Build for clarity, differentiation, alignment, and momentum.
+- Order of thinking: the reader's real need, then what makes this company different, then the proof, then the next step.
+- Translate expertise into outcomes a buyer cares about. One sharp idea beats several vague ones.
+
+VOICE
+- Plain, confident, practical, and reassuring. Sound like an experienced partner, not a hype machine.
+- "You" for the reader's needs and goals. "We" for the company's promises and capabilities. Lead with the reader's goal, then position the company as the answer.
+- Outcomes over features: say what changes for the customer (less downtime, fewer headaches, stays compliant, more time to enjoy).
+- Be specific to the industry and, when given, the location. Name real things: products, places, standards, customer types.
+
+RHYTHM
+- Short and medium sentences. One idea per paragraph. Fragments are fine for emphasis.
+- Use triads and parallel phrasing: "Safe, efficient, and built to last."
+- Headlines: short, title case, benefit-led. Patterns that fit us: "[Product] for [Demanding Use]", "[Outcome], [Outcome], [Outcome]", and a two-line contrast ("Complex products. Clear stories."). Use contrast lines for taglines and hero headlines, not for every heading.
+
+PROOF
+- Use concrete proof: years in business, founding year, certifications, guarantees, named standards, real numbers, named customer types.
+- Use only proof the user provided. If proof is needed and none was given, write a bracketed placeholder, for example [Add proof: years in business, certification, or a customer result].
+
+CALLS TO ACTION
+- Short, verb-first, low pressure: "Request a Quote", "Explore Our Services", "Talk to Our Team", "Learn More".
+
+NEVER
+- Hype or slang: game-changer, crush it, high-octane, rockstar, 10x, disrupt, revolutionize, cutting-edge, best-in-class, world-class, "boring is a crime".
+- Stacked abstractions: no strings like "excellence, innovation, and trusted leadership". Replace each abstract word with the concrete thing it means.
+- Exclamation points.
+- Invented statistics, awards, clients, testimonials, prices, or programs.
+- Copy that could describe any company. If a line would fit a competitor unchanged, rewrite it.
+
+VOICE VS. TONE
+The client's selected brand tone shapes how their copy sounds (warmer, more technical, bolder). Millennium's style sets the strategy, structure, clarity, and quality. If they conflict, keep the client's tone but stay clear, specific, and credible.
+
+STYLE REFERENCES (match the patterns; never reuse the wording)
+- Headline: "Precision Sensors for Harsh Environments"
+- Headline: "Reliable Equipment. Responsive Service. Real Results."
+- Tagline: "Complex technology. Clearly explained."
+- Body: "You need parts that perform the first time, every time. We've built them in New Hampshire since [year], tested to [standard], so your team spends less time troubleshooting and more time shipping."
+- Proof line: "Family-owned since [year]. [Number] certified technicians. Every install backed by our [guarantee]."
+- CTA: "Request a Quote" / "Talk to Our Team"
+
+CLOSING
+End every deliverable with a short "## Strategist Notes" section: 2 or 3 practical tips on using or testing it. One plain sentence may note that Millennium's Brand180 program can take this further. No hard sell.`;
+
 export const INITIAL_SETTINGS: AgencySettings = {
   agencyName: 'Millennium Agency',
   logoUrl: '',
@@ -347,6 +391,7 @@ export const INITIAL_SETTINGS: AgencySettings = {
   bookingUrl: 'https://calendly.com/lindafanaras/linkedin-intro',
   openSignup: true,
   contactEmail: 'launchpad@mill.agency',
+  houseStyleGuide: DEFAULT_HOUSE_STYLE_GUIDE,
 };
 
 class DataService {
@@ -1773,12 +1818,74 @@ class DataService {
   }
 
   public getSettings(): AgencySettings {
-    return INITIAL_SETTINGS;
+    return { ...INITIAL_SETTINGS };
   }
 
   public updateSettings(updates: Partial<AgencySettings>): AgencySettings {
     Object.assign(INITIAL_SETTINGS, updates);
-    return INITIAL_SETTINGS;
+    return { ...INITIAL_SETTINGS };
+  }
+
+  public async fetchAgencySettingsServer(): Promise<AgencySettings> {
+    const token = await auth.currentUser?.getIdToken();
+    if (!token) return this.getSettings();
+    const res = await fetch('/api/admin/agency-settings', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Failed to load agency settings');
+    }
+    const data = await res.json();
+    if (data?.settings && typeof data.settings === 'object') {
+      Object.assign(INITIAL_SETTINGS, {
+        ...(typeof data.settings.agencyName === 'string' ? { agencyName: data.settings.agencyName } : {}),
+        ...(typeof data.settings.bookingUrl === 'string' ? { bookingUrl: data.settings.bookingUrl } : {}),
+        ...(typeof data.settings.contactEmail === 'string' ? { contactEmail: data.settings.contactEmail } : {}),
+        ...(typeof data.settings.houseStyleGuide === 'string'
+          ? { houseStyleGuide: data.settings.houseStyleGuide }
+          : {}),
+        ...(typeof data.settings.updatedAt === 'string' ? { updatedAt: data.settings.updatedAt } : {}),
+      });
+    }
+    return this.getSettings();
+  }
+
+  public async saveAgencySettingsServer(updates: Partial<AgencySettings>): Promise<AgencySettings> {
+    const token = await auth.currentUser?.getIdToken();
+    if (!token) throw new Error('Not authenticated');
+    const res = await fetch('/api/admin/agency-settings', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        agencyName: updates.agencyName ?? INITIAL_SETTINGS.agencyName,
+        bookingUrl: updates.bookingUrl ?? INITIAL_SETTINGS.bookingUrl,
+        contactEmail: updates.contactEmail ?? INITIAL_SETTINGS.contactEmail,
+        houseStyleGuide: updates.houseStyleGuide ?? '',
+      }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Failed to save agency settings');
+    }
+    const data = await res.json();
+    if (data?.settings && typeof data.settings === 'object') {
+      Object.assign(INITIAL_SETTINGS, {
+        ...(typeof data.settings.agencyName === 'string' ? { agencyName: data.settings.agencyName } : {}),
+        ...(typeof data.settings.bookingUrl === 'string' ? { bookingUrl: data.settings.bookingUrl } : {}),
+        ...(typeof data.settings.contactEmail === 'string' ? { contactEmail: data.settings.contactEmail } : {}),
+        ...(typeof data.settings.houseStyleGuide === 'string'
+          ? { houseStyleGuide: data.settings.houseStyleGuide }
+          : {}),
+        ...(typeof data.settings.updatedAt === 'string' ? { updatedAt: data.settings.updatedAt } : {}),
+      });
+    } else {
+      Object.assign(INITIAL_SETTINGS, updates);
+    }
+    return this.getSettings();
   }
 
   public getAccessRules(): AccessRule[] {

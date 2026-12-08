@@ -3,15 +3,12 @@ import {
   User,
   Organization,
   OrganizationProfile,
-  OrganizationType,
   BrandTone,
   MarketingBudget,
 } from '../types';
 import { dataService } from '../services/dataService';
 import {
   Sparkles,
-  Building2,
-  HeartHandshake,
   Check,
   AlertCircle,
   ArrowRight,
@@ -38,24 +35,16 @@ const MARKETING_BUDGETS: MarketingBudget[] = [
   'Over $2,000/month',
 ];
 
-const COMMON_GOALS: Record<OrganizationType, string[]> = {
-  Nonprofit: [
-    'Expand recurring monthly donor base',
-    'Win first competitive government or private grant',
-    'Recruit active volunteer network',
-    'Increase community workshop attendance',
-    'Launch annual signature gala or appeal',
-    'Raise local awareness & press coverage',
-  ],
-  Startup: [
-    'Secure first 20 paying customers / pilots',
-    'Close Pre-Seed or Seed investment round',
-    'Launch on Product Hunt and tech media',
-    'Build reliable organic inbound funnel',
-    'Establish clear product differentiation',
-    'Hire key foundational team members',
-  ],
-};
+const RECOMMENDED_GOALS: string[] = [
+  'Build a reliable organic inbound funnel',
+  'Secure first 20 paying customers or recurring supporters',
+  'Expand monthly recurring donor or subscriber base',
+  'Win competitive grants or close investment funding',
+  'Launch major campaign, product, or annual appeal',
+  'Establish clear brand differentiation & awareness',
+  'Grow community, volunteer, or partner network',
+  'Increase press coverage & thought leadership',
+];
 
 export const OrganizationProfileForm: React.FC<OrganizationProfileFormProps> = ({
   user,
@@ -69,9 +58,6 @@ export const OrganizationProfileForm: React.FC<OrganizationProfileFormProps> = (
 
   const [orgName, setOrgName] = useState(existing?.orgName || organization?.name || '');
   const [website, setWebsite] = useState(existing?.website || organization?.website || '');
-  const [type, setType] = useState<OrganizationType>(
-    existing?.type || organization?.type || 'Startup'
-  );
   const [whatTheyDo, setWhatTheyDo] = useState(
     existing?.whatTheyDo || organization?.whatTheyDo || ''
   );
@@ -102,7 +88,6 @@ export const OrganizationProfileForm: React.FC<OrganizationProfileFormProps> = (
     const currentProfile = user.organizationProfile;
     setOrgName(currentProfile?.orgName || organization?.name || '');
     setWebsite(currentProfile?.website || organization?.website || '');
-    setType(currentProfile?.type || organization?.type || 'Startup');
     setWhatTheyDo(currentProfile?.whatTheyDo || organization?.whatTheyDo || '');
     setTargetAudience(currentProfile?.targetAudience || organization?.targetAudience || '');
     setSelectedGoals(
@@ -186,7 +171,7 @@ export const OrganizationProfileForm: React.FC<OrganizationProfileFormProps> = (
       return;
     }
     if (!orgName.trim()) {
-      setError('Please enter your organization or startup name.');
+      setError('Please enter your organization name.');
       return;
     }
     if (!whatTheyDo.trim()) {
@@ -209,7 +194,6 @@ export const OrganizationProfileForm: React.FC<OrganizationProfileFormProps> = (
     const profile: OrganizationProfile = {
       orgName: orgName.trim(),
       website: website.trim() || undefined,
-      type,
       whatTheyDo: whatTheyDo.trim(),
       targetAudience: targetAudience.trim(),
       goals: selectedGoals,
@@ -258,13 +242,13 @@ export const OrganizationProfileForm: React.FC<OrganizationProfileFormProps> = (
         <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-rose-950 p-6 sm:p-8 text-white">
           <div className="flex items-center gap-2 text-rose-400 text-xs font-semibold uppercase tracking-wider mb-1">
             <Sparkles className="w-4 h-4" />
-            <span>Millennium Agency Guided Onboarding</span>
+            <span>Marketing Launchpad Guided Onboarding</span>
           </div>
           <h1 className="text-xl sm:text-2xl font-bold font-heading">
             Set Up Your Marketing Foundation
           </h1>
           <p className="text-xs sm:text-sm text-slate-300 mt-1 max-w-xl">
-            Every tool in the Launchpad uses this profile to generate hyper-relevant positioning,
+            Every tool in Marketing Launchpad by Millennium Agency uses this profile to generate hyper-relevant positioning,
             messaging, and campaigns without asking repetitive questions.
           </p>
         </div>
@@ -278,64 +262,6 @@ export const OrganizationProfileForm: React.FC<OrganizationProfileFormProps> = (
       )}
 
       <div className="p-6 space-y-5">
-        {/* Organization Type Selector */}
-        <div>
-          <label className="block text-xs font-bold text-slate-700 uppercase tracking-wide mb-2">
-            1. Organization Type
-          </label>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <button
-              type="button"
-              onClick={() => setType('Nonprofit')}
-              className={`p-3.5 rounded-xl border text-left transition-all flex items-start gap-3 cursor-pointer ${
-                type === 'Nonprofit'
-                  ? 'border-emerald-500 bg-emerald-50/60 ring-2 ring-emerald-500/20'
-                  : 'border-slate-200 hover:bg-slate-50'
-              }`}
-            >
-              <div
-                className={`p-2 rounded-lg shrink-0 ${
-                  type === 'Nonprofit' ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-600'
-                }`}
-              >
-                <HeartHandshake className="w-5 h-5" />
-              </div>
-              <div>
-                <div className="font-bold text-slate-900 text-sm">Nonprofit Organization</div>
-                <div className="text-[11px] text-slate-500 mt-0.5">
-                  {inviteOnlyMode
-                    ? 'Unlocks Donor Appeal & Grant helpers tailored for 501(c)(3) teams.'
-                    : 'Unlocks Donor Appeal & Grant helpers + 25% discount on paid plans.'}
-                </div>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setType('Startup')}
-              className={`p-3.5 rounded-xl border text-left transition-all flex items-start gap-3 cursor-pointer ${
-                type === 'Startup'
-                  ? 'border-rose-500 bg-rose-50/60 ring-2 ring-rose-500/20'
-                  : 'border-slate-200 hover:bg-slate-50'
-              }`}
-            >
-              <div
-                className={`p-2 rounded-lg shrink-0 ${
-                  type === 'Startup' ? 'bg-rose-600 text-white' : 'bg-slate-100 text-slate-600'
-                }`}
-              >
-                <Building2 className="w-5 h-5" />
-              </div>
-              <div>
-                <div className="font-bold text-slate-900 text-sm">Early-Stage Startup</div>
-                <div className="text-[11px] text-slate-500 mt-0.5">
-                  Unlocks Pitch Deck &amp; Launch helpers designed for growth and fundraising.
-                </div>
-              </div>
-            </button>
-          </div>
-        </div>
-
         {/* Org Name & Website */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
@@ -347,7 +273,7 @@ export const OrganizationProfileForm: React.FC<OrganizationProfileFormProps> = (
               required
               value={orgName}
               onChange={(e) => setOrgName(e.target.value)}
-              placeholder={type === 'Nonprofit' ? 'e.g. GreenRoot Foundation' : 'e.g. NexaFlow AI'}
+              placeholder="e.g. GreenRoot Foundation or NexaFlow"
               className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-rose-500"
             />
           </div>
@@ -462,13 +388,13 @@ export const OrganizationProfileForm: React.FC<OrganizationProfileFormProps> = (
             )}
           </div>
 
-          {/* Suggestions for current Organization Type */}
+          {/* Recommended Goals */}
           <div className="space-y-1.5 pt-1">
             <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wide block">
-              Recommended for {type}s (Click to toggle):
+              Recommended Goals (Click to toggle):
             </span>
             <div className="flex flex-wrap gap-1.5">
-              {COMMON_GOALS[type].map((goal) => {
+              {RECOMMENDED_GOALS.map((goal) => {
                 const isSelected = selectedGoals.includes(goal);
                 return (
                   <button

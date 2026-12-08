@@ -187,6 +187,97 @@ export async function getPlatformSettings(): Promise<PlatformSettingsRecord> {
   };
 }
 
+export const DEFAULT_HOUSE_STYLE_GUIDE = `You are writing as Millennium Agency's strategists and copywriters, producing work for a client. Every deliverable should read like finished Millennium work, ready for the client's review.
+
+STRATEGY (Brand180)
+- Build for clarity, differentiation, alignment, and momentum.
+- Order of thinking: the reader's real need, then what makes this company different, then the proof, then the next step.
+- Translate expertise into outcomes a buyer cares about. One sharp idea beats several vague ones.
+
+VOICE
+- Plain, confident, practical, and reassuring. Sound like an experienced partner, not a hype machine.
+- "You" for the reader's needs and goals. "We" for the company's promises and capabilities. Lead with the reader's goal, then position the company as the answer.
+- Outcomes over features: say what changes for the customer (less downtime, fewer headaches, stays compliant, more time to enjoy).
+- Be specific to the industry and, when given, the location. Name real things: products, places, standards, customer types.
+
+RHYTHM
+- Short and medium sentences. One idea per paragraph. Fragments are fine for emphasis.
+- Use triads and parallel phrasing: "Safe, efficient, and built to last."
+- Headlines: short, title case, benefit-led. Patterns that fit us: "[Product] for [Demanding Use]", "[Outcome], [Outcome], [Outcome]", and a two-line contrast ("Complex products. Clear stories."). Use contrast lines for taglines and hero headlines, not for every heading.
+
+PROOF
+- Use concrete proof: years in business, founding year, certifications, guarantees, named standards, real numbers, named customer types.
+- Use only proof the user provided. If proof is needed and none was given, write a bracketed placeholder, for example [Add proof: years in business, certification, or a customer result].
+
+CALLS TO ACTION
+- Short, verb-first, low pressure: "Request a Quote", "Explore Our Services", "Talk to Our Team", "Learn More".
+
+NEVER
+- Hype or slang: game-changer, crush it, high-octane, rockstar, 10x, disrupt, revolutionize, cutting-edge, best-in-class, world-class, "boring is a crime".
+- Stacked abstractions: no strings like "excellence, innovation, and trusted leadership". Replace each abstract word with the concrete thing it means.
+- Exclamation points.
+- Invented statistics, awards, clients, testimonials, prices, or programs.
+- Copy that could describe any company. If a line would fit a competitor unchanged, rewrite it.
+
+VOICE VS. TONE
+The client's selected brand tone shapes how their copy sounds (warmer, more technical, bolder). Millennium's style sets the strategy, structure, clarity, and quality. If they conflict, keep the client's tone but stay clear, specific, and credible.
+
+STYLE REFERENCES (match the patterns; never reuse the wording)
+- Headline: "Precision Sensors for Harsh Environments"
+- Headline: "Reliable Equipment. Responsive Service. Real Results."
+- Tagline: "Complex technology. Clearly explained."
+- Body: "You need parts that perform the first time, every time. We've built them in New Hampshire since [year], tested to [standard], so your team spends less time troubleshooting and more time shipping."
+- Proof line: "Family-owned since [year]. [Number] certified technicians. Every install backed by our [guarantee]."
+- CTA: "Request a Quote" / "Talk to Our Team"
+
+CLOSING
+End every deliverable with a short "## Strategist Notes" section: 2 or 3 practical tips on using or testing it. One plain sentence may note that Millennium's Brand180 program can take this further. No hard sell.`;
+
+export interface AgencySettingsRecord {
+  id: 'agency';
+  agencyName: string;
+  bookingUrl: string;
+  contactEmail: string;
+  houseStyleGuide: string;
+  updatedAt?: string;
+  updatedBy?: string;
+  updatedByEmail?: string;
+}
+
+export async function getAgencySettings(): Promise<AgencySettingsRecord> {
+  const snap = await adminDb.collection('settings').doc('agency').get();
+  if (!snap.exists) {
+    return {
+      id: 'agency',
+      agencyName: 'Millennium Agency',
+      bookingUrl: 'https://calendly.com/lindafanaras/linkedin-intro',
+      contactEmail: 'launchpad@mill.agency',
+      houseStyleGuide: DEFAULT_HOUSE_STYLE_GUIDE,
+    };
+  }
+  const data = snap.data() || {};
+  return {
+    id: 'agency',
+    agencyName:
+      typeof data.agencyName === 'string' && data.agencyName.trim()
+        ? data.agencyName
+        : 'Millennium Agency',
+    bookingUrl:
+      typeof data.bookingUrl === 'string' && data.bookingUrl.trim()
+        ? data.bookingUrl
+        : 'https://calendly.com/lindafanaras/linkedin-intro',
+    contactEmail:
+      typeof data.contactEmail === 'string' && data.contactEmail.trim()
+        ? data.contactEmail
+        : 'launchpad@mill.agency',
+    houseStyleGuide:
+      typeof data.houseStyleGuide === 'string' ? data.houseStyleGuide : DEFAULT_HOUSE_STYLE_GUIDE,
+    updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : undefined,
+    updatedBy: typeof data.updatedBy === 'string' ? data.updatedBy : undefined,
+    updatedByEmail: typeof data.updatedByEmail === 'string' ? data.updatedByEmail : undefined,
+  };
+}
+
 function isValidFirestoreId(id: unknown): id is string {
   return typeof id === 'string' && id.length > 0 && id.length <= 128 && /^[a-zA-Z0-9_\-.]+$/.test(id);
 }
@@ -299,7 +390,7 @@ function buildOrgProfileFromOrgDoc(orgData: any): any | undefined {
   return {
     orgName: orgData.name || 'My Organization',
     ...(orgData.website ? { website: orgData.website } : {}),
-    type: orgData.type === 'Nonprofit' ? 'Nonprofit' : 'Startup',
+    ...(orgData.type === 'Nonprofit' || orgData.type === 'Startup' ? { type: orgData.type } : {}),
     whatTheyDo: orgData.whatTheyDo || '',
     targetAudience: orgData.targetAudience || '',
     goals: Array.isArray(orgData.goals) ? orgData.goals : [],
@@ -425,7 +516,7 @@ async function ensurePersonalWorkspace(uid: string, userData: any, now: string):
       billingResetDate: userData?.billingResetDate || getNextMonthFirstDay(),
       ...(profile
         ? {
-            type: profile.type || 'Startup',
+            ...(profile.type === 'Nonprofit' || profile.type === 'Startup' ? { type: profile.type } : {}),
             whatTheyDo: profile.whatTheyDo || '',
             targetAudience: profile.targetAudience || '',
             goals: Array.isArray(profile.goals) ? profile.goals : [],
@@ -862,6 +953,95 @@ export async function handleUpdatePlatformSettings(
           selfSignupDisabled: inviteOnlyMode,
           updatedAt: now,
         },
+      },
+    };
+  } catch (err: any) {
+    return { status: err.status || 500, data: { error: err.message } };
+  }
+}
+
+// 1c-2. Super admin get agency settings (including House Style Guide)
+export async function handleGetAgencySettings(
+  authHeader: string | null | undefined
+): Promise<{ status: number; data: any }> {
+  try {
+    await requireSuperAdmin(authHeader);
+    const settings = await getAgencySettings();
+    return {
+      status: 200,
+      data: {
+        settings,
+        defaultHouseStyleGuide: DEFAULT_HOUSE_STYLE_GUIDE,
+      },
+    };
+  } catch (err: any) {
+    return { status: err.status || 500, data: { error: err.message } };
+  }
+}
+
+// 1c-3. Super admin update agency settings (including House Style Guide)
+export async function handleUpdateAgencySettings(
+  authHeader: string | null | undefined,
+  body: any
+): Promise<{ status: number; data: any }> {
+  try {
+    const verified = await requireSuperAdmin(authHeader);
+    const existing = await getAgencySettings().catch(() => ({
+      id: 'agency' as const,
+      agencyName: 'Millennium Agency',
+      bookingUrl: 'https://calendly.com/lindafanaras/linkedin-intro',
+      contactEmail: 'launchpad@mill.agency',
+      houseStyleGuide: DEFAULT_HOUSE_STYLE_GUIDE,
+    }));
+
+    if (body?.houseStyleGuide !== undefined && typeof body.houseStyleGuide !== 'string') {
+      return { status: 400, data: { error: 'houseStyleGuide must be a string.' } };
+    }
+
+    const agencyName =
+      typeof body?.agencyName === 'string'
+        ? truncateString(body.agencyName.trim(), 150) || 'Millennium Agency'
+        : existing.agencyName;
+    const bookingUrl =
+      typeof body?.bookingUrl === 'string'
+        ? truncateString(body.bookingUrl.trim(), 500)
+        : existing.bookingUrl;
+    const contactEmail =
+      typeof body?.contactEmail === 'string'
+        ? truncateString(body.contactEmail.trim(), 150)
+        : existing.contactEmail;
+    const houseStyleGuide =
+      typeof body?.houseStyleGuide === 'string'
+        ? truncateString(body.houseStyleGuide, 20000)
+        : existing.houseStyleGuide;
+
+    const now = new Date().toISOString();
+    const record: AgencySettingsRecord = {
+      id: 'agency',
+      agencyName,
+      bookingUrl,
+      contactEmail,
+      houseStyleGuide,
+      updatedAt: now,
+      updatedBy: verified.uid,
+      updatedByEmail: verified.email || '',
+    };
+
+    await adminDb.collection('settings').doc('agency').set(record, { merge: true });
+
+    await logServerAudit(
+      'SETTINGS_UPDATED',
+      houseStyleGuide.trim()
+        ? 'Updated agency settings and House Style Guide'
+        : 'Updated agency settings (House Style Guide cleared; using built-in default)',
+      verified
+    );
+
+    return {
+      status: 200,
+      data: {
+        settings: record,
+        defaultHouseStyleGuide: DEFAULT_HOUSE_STYLE_GUIDE,
       },
     };
   } catch (err: any) {
@@ -3559,7 +3739,7 @@ export async function handleGeminiGenerate(
   console.log(`[Gemini Request] Started generation for "${safeToolName}" (${toolId}) by user ${userId} at ${new Date().toISOString()}`);
 
   const orgName = truncateString(organizationProfile?.orgName || 'Our Organization', 200);
-  const orgType = truncateString(organizationProfile?.type || 'Startup', 50);
+  const orgType = truncateString(organizationProfile?.type || '', 50);
   const whatTheyDo = truncateString(organizationProfile?.whatTheyDo || '', 2000);
   const audience = truncateString(organizationProfile?.targetAudience || '', 1000);
   const goals = Array.isArray(organizationProfile?.goals)
@@ -3579,14 +3759,21 @@ export async function handleGeminiGenerate(
           }, {})
       : {};
 
+  const agencySettings = await getAgencySettings().catch(() => null);
+  const houseStyleGuide =
+    (agencySettings?.houseStyleGuide || '').trim() || DEFAULT_HOUSE_STYLE_GUIDE;
+
   const systemInstruction = `You are the Senior Marketing Strategist and Creative Director at Millennium Agency (mill.agency), an elite branding and growth agency.
-You are generating real, production-ready, custom marketing assets for "${orgName}", a ${orgType}.
+You are generating real, production-ready, custom marketing assets for "${orgName}"${orgType ? `, a ${orgType}` : ''}.
 
 AGENCY QUALITY STANDARDS:
 1. CUSTOM & SPECIFIC: Write REAL, compelling, finished copy tailored to this specific organization. Do NOT use generic placeholder templates (such as "[Pillar 1 Title]" or "[Insert problem here]")—write the actual thoughtful copy based on what this organization does!
 2. GROUNDED & AUTHENTIC: Never invent fake awards, fake statistical studies, or fake client testimonials. Where a specific internal date, metric, or donor name will be required, use clear brackets such as [Insert Launch Date] or [$X Target].
 3. BRAND VOICE: Match the requested brand tone: ${brandTone}. Be clear, punchy, persuasive, and encouraging.
-4. STRUCTURE: Use clean Markdown with headers (##, ###), bullet points, and blockquotes so the deliverable is immediately usable. Start directly with the deliverable's title as a # heading. No introduction or closing remarks to the user (for example, never start with 'Here are...'). Use --- only between major sections.`;
+4. STRUCTURE: Use clean Markdown with headers (##, ###), bullet points, and blockquotes so the deliverable is immediately usable. Start directly with the deliverable's title as a # heading. No introduction or closing remarks to the user (for example, never start with 'Here are...'). Use --- only between major sections.
+
+HOUSE STYLE GUIDE:
+${houseStyleGuide}`;
 
   const toolPromptGuides: Record<string, string> = {
     'brand-foundations': `Deliver a complete Brand Foundations Blueprint:
@@ -3666,11 +3853,10 @@ Include sender notes and preview text for each email.`,
   const guide = toolPromptGuides[toolId] || 'Please produce a thorough, high-impact marketing deliverable formatted in clean markdown.';
 
   const userPrompt = `
-DELIVERABLE REQUEST: "${safeToolName}" for ${orgName} (${orgType}).
+DELIVERABLE REQUEST: "${safeToolName}" for ${orgName}${orgType ? ` (${orgType})` : ''}.
 
 ORGANIZATION DETAILS:
-- Organization Name: ${orgName}
-- Organization Type: ${orgType}
+- Organization Name: ${orgName}${orgType ? `\n- Organization Type: ${orgType}` : ''}
 - Core Mission / What we do: ${whatTheyDo}
 - Target Audience / Ideal Customer: ${audience}
 - Top 6-Month Goals: ${Array.isArray(goals) ? goals.join('; ') : goals}
@@ -3913,7 +4099,8 @@ export function generateFallbackContent(
   brandTone: string,
   inputs: any = {}
 ): string {
-  const isNonprofit = orgType?.toLowerCase() === 'nonprofit';
+  const safeOrgType = orgType || 'organization';
+  const safeOrgHashtag = orgType ? `#${orgType.replace(/\s+/g, '')}` : '#Growth';
 
   switch (toolId) {
     case 'brand-foundations':
@@ -3953,7 +4140,7 @@ For [target customer / donor segment] who [core pain point or challenge], ${orgN
 "Did you know that most [audience members] struggle with [key bottleneck]? At ${orgName}, we engineered a better way. By combining [unique asset 1] with [unique asset 2], we provide our partners with unmatched [key benefit], transforming how they work and grow."
 
 #### The 60-Second Executive Pitch
-"In today's landscape, organizations are held back by [acute industry problem]. That's why ${orgName} was created. We are a ${orgType.toLowerCase()} dedicated to [mission]. Our approach delivers three decisive advantages: first, [benefit 1]; second, [benefit 2]; and third, [benefit 3]. Today, we're empowering dozens of stakeholders to reach [big vision], and we're just getting started."
+"In today's landscape, organizations are held back by [acute industry problem]. That's why ${orgName} was created. We are an ${safeOrgType.toLowerCase()} dedicated to [mission]. Our approach delivers three decisive advantages: first, [benefit 1]; second, [benefit 2]; and third, [benefit 3]. Today, we're empowering dozens of stakeholders to reach [big vision], and we're just getting started."
 
 ### 3. Three Key Messaging Pillars
 1. **Pillar 1 - Measurable Outcomes:** We don't just promise results; we quantify our impact every single quarter.
@@ -4000,7 +4187,7 @@ If you're navigating [current challenge], start with [actionable piece of advice
 
 What's your biggest takeaway when tackling this? Let's discuss in the comments below.
 
-#Leadership #Strategy #${orgType} #Innovation
+#Leadership #Strategy ${safeOrgHashtag} #Innovation
 
 ---
 
@@ -4084,7 +4271,7 @@ Ready to accelerate your progress? [Schedule a conversation / Explore our soluti
 Stop guessing what works. Our structured methodology delivers repeatable, high-impact outcomes from day one.
 
 #### 2. Purpose-Built Architecture
-Engineered specifically for the demands of modern ${orgType.toLowerCase()}s who require agility and measurable performance.
+Engineered specifically for the demands of modern ${safeOrgType.toLowerCase()}s who require agility and measurable performance.
 
 #### 3. Dedicated Partnership
 We're not just another vendor. We act as an extension of your leadership team to drive sustainable growth.`;
@@ -4185,7 +4372,7 @@ ${orgName}
 10. "checklist before choosing a [service provider]"
 
 #### 3. Transactional Intent (Bottom of Funnel - High Buyer Intent)
-11. "hire [service type] for ${orgType.toLowerCase()}"
+11. "hire [service type] for ${safeOrgType.toLowerCase()}"
 12. "affordable [software/service] pricing"
 13. "sign up for [key program]"
 14. "buy [primary product] online"
@@ -4216,7 +4403,7 @@ ${orgName}
       return `## Generated Marketing Strategy: ${toolName} for ${orgName}
 
 ### Executive Overview
-This deliverable has been tailored for **${orgName}** (${orgType}), calibrated for a brand tone of **${brandTone}**.
+This deliverable has been tailored for **${orgName}**${orgType ? ` (${orgType})` : ''}, calibrated for a brand tone of **${brandTone}**.
 
 ### Strategic Recommendations
 1. **Immediate Execution:** Implement the primary recommendation within 7 business days to validate response.
@@ -4263,6 +4450,17 @@ if (process.env.SERVERLESS !== 'true') {
   // Super Admin update platform settings
   app.post('/api/admin/settings', async (req, res) => {
     const result = await handleUpdatePlatformSettings(req.headers.authorization, req.body);
+    res.status(result.status).json(result.data);
+  });
+
+  // Super Admin get & update agency settings (House Style Guide)
+  app.get('/api/admin/agency-settings', async (req, res) => {
+    const result = await handleGetAgencySettings(req.headers.authorization);
+    res.status(result.status).json(result.data);
+  });
+
+  app.post('/api/admin/agency-settings', async (req, res) => {
+    const result = await handleUpdateAgencySettings(req.headers.authorization, req.body);
     res.status(result.status).json(result.data);
   });
 
@@ -4480,7 +4678,7 @@ if (process.env.SERVERLESS !== 'true') {
     }
 
     app.listen(PORT, '0.0.0.0', () => {
-      console.log(`🚀 Millennium Agency Launchpad server running at http://0.0.0.0:${PORT}`);
+      console.log(`🚀 Marketing Launchpad by Millennium Agency server running at http://0.0.0.0:${PORT}`);
     });
   }
 

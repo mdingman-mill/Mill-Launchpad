@@ -161,7 +161,7 @@ export function generateActivityReportPdf({
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.5);
   doc.setTextColor(225, 29, 72);
-  doc.text('MILLENNIUM AGENCY  ·  LAUNCHPAD', margin, 52);
+  doc.text('MARKETING LAUNCHPAD BY MILLENNIUM AGENCY', margin, 52);
 
   // Document Title
   doc.setFont('helvetica', 'bold');
@@ -201,7 +201,6 @@ export function generateActivityReportPdf({
   doc.roundedRect(margin, orgCardY, contentWidth, orgCardHeight, 4, 4, 'FD');
 
   const orgName = user.organizationProfile?.orgName || user.name;
-  const orgType = user.organizationProfile?.type || 'Startup';
   const planName = plan?.name || 'Free Starter';
   const currentUsageStr = usageInfo
     ? usageInfo.unlimited
@@ -222,7 +221,7 @@ export function generateActivityReportPdf({
   doc.text(orgName, margin + 85, orgCardY + 16);
 
   doc.setFont('helvetica', 'normal');
-  doc.text(`${planName} (${orgType})`, margin + 85, orgCardY + 36);
+  doc.text(planName, margin + 85, orgCardY + 36);
 
   // Right Column
   const rightColX = margin + 280;
@@ -387,7 +386,7 @@ export function generateActivityReportPdf({
     doc.setFontSize(7);
     doc.setTextColor(148, 163, 184);
     doc.text(
-      'Millennium Agency Launchpad  ·  Confidential Client Activity & Audit Report',
+      'Marketing Launchpad by Millennium Agency  ·  Confidential Client Activity & Audit Report',
       margin,
       pageHeight - 20
     );

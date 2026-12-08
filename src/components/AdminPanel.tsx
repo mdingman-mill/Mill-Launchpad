@@ -11,10 +11,9 @@ import {
   UserRole,
   Invite,
   PlanId,
-  OrganizationType,
   AdminOrganizationSummary,
 } from '../types';
-import { dataService } from '../services/dataService';
+import { dataService, DEFAULT_HOUSE_STYLE_GUIDE } from '../services/dataService';
 import { billingService } from '../services/billingService';
 import { authService } from '../services/authService';
 import { APP_CONFIG } from '../config';
@@ -41,7 +40,6 @@ import {
   Edit2,
   Lock,
   Sparkles,
-  HeartHandshake,
   UserCheck,
   TrendingUp,
   Mail,
@@ -103,12 +101,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   // Direct user invite modal state
   const [inviteName, setInviteName] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
-  const [inviteOrgType, setInviteOrgType] = useState<OrganizationType>('Startup');
 
   // Search & Filter state for Users table
   const [userSearch, setUserSearch] = useState('');
   const [userPlanFilter, setUserPlanFilter] = useState('all');
-  const [userOrgFilter, setUserOrgFilter] = useState('all');
   const [selectedUserDetail, setSelectedUserDetail] = useState<User | null>(null);
 
   // Billing tab filter
@@ -125,6 +121,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     inviteOnlyMode: inviteOnlyMode ?? dataService.getPlatformSettings().inviteOnlyMode,
   }));
   const [isUpdatingPlatformSettings, setIsUpdatingPlatformSettings] = useState(false);
+  const [isSavingAgencySettings, setIsSavingAgencySettings] = useState(false);
+  const [agencySettingsError, setAgencySettingsError] = useState<string | null>(null);
   const [isExportingUsersCsv, setIsExportingUsersCsv] = useState(false);
 
   // Organizations & Teams state (Super Admin)
@@ -183,6 +181,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     onPlatformSettingsChanged?.(fresh);
   };
 
+  const refreshAgencySettings = async () => {
+    if (!isSuperAdmin) return;
+    try {
+      const fresh = await dataService.fetchAgencySettingsServer();
+      setSettings(fresh);
+      setAgencySettingsError(null);
+    } catch (err: any) {
+      console.error('Failed to load agency settings:', err);
+    }
+  };
+
   const refreshOrganizations = async () => {
     if (!isSuperAdmin) return;
     try {
@@ -228,6 +237,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     if (isSuperAdmin) {
       refreshInvites();
       refreshPlatformSettings();
+      refreshAgencySettings();
       refreshOrganizations();
       dataService.fetchAuditLogs().then(setAuditLogs).catch(() => {});
     }
@@ -251,6 +261,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     if (isSuperAdmin) {
       refreshInvites();
       refreshPlatformSettings();
+      refreshAgencySettings();
       refreshOrganizations();
     }
   };
@@ -319,6 +330,23 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     }
   };
 
+  const handleSaveAgencySettings = async () => {
+    if (!isSuperAdmin || isSavingAgencySettings) return;
+    setAgencySettingsError(null);
+    try {
+      setIsSavingAgencySettings(true);
+      const saved = await dataService.saveAgencySettingsServer(settings);
+      setSettings(saved);
+      notify('Agency settings and House Style Guide saved');
+    } catch (err: any) {
+      const msg = err?.message || 'Failed to save agency settings';
+      setAgencySettingsError(msg);
+      notify(`Failed to save agency settings: ${msg}`);
+    } finally {
+      setIsSavingAgencySettings(false);
+    }
+  };
+
   /* =========================================================================
    * DASHBOARD CALCULATIONS
    * ========================================================================= */
@@ -331,11 +359,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     pro: users.filter((u) => u.planId === 'pro').length,
     team: users.filter((u) => u.planId === 'team').length,
     complimentary: users.filter((u) => u.planId === 'complimentary').length,
-  };
-
-  const usersByOrgType = {
-    nonprofit: users.filter((u) => u.organizationProfile?.type === 'Nonprofit').length,
-    startup: users.filter((u) => u.organizationProfile?.type === 'Startup').length,
   };
 
   /* =========================================================================
@@ -421,19 +444,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       notify('Monthly generation usage reset to 0');
     } catch (err: any) {
       notify(`Failed to reset usage: ${err.message}`);
-    }
-  };
-
-  const handleToggleNonprofitDiscount = async (userId: string, current: boolean) => {
-    try {
-      const updated = await dataService.adminUserActionServer(userId, 'toggle_discount');
-      refreshAll();
-      if (selectedUserDetail?.id === userId && updated) {
-        setSelectedUserDetail(updated);
-      }
-      notify(`Nonprofit discount ${!current ? 'Approved (25% off)' : 'Revoked'}`);
-    } catch (err: any) {
-      notify(`Failed to toggle discount: ${err.message}`);
     }
   };
 
@@ -610,7 +620,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     if (!inviteEmail || !inviteName) return;
 
     try {
-      await dataService.createInvite(inviteEmail, `Direct invite for ${inviteName} (${inviteOrgType})`);
+      await dataService.createInvite(inviteEmail, `Direct invite for ${inviteName}`);
       setInviteName('');
       setInviteEmail('');
       await refreshInvites();
@@ -709,7 +719,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   // Filter users list in real-time by email, organization name, or name
   const filteredUsers = users.filter((u) => {
     if (userPlanFilter !== 'all' && u.planId !== userPlanFilter) return false;
-    if (userOrgFilter !== 'all' && u.organizationProfile?.type !== userOrgFilter) return false;
     const q = userSearch.trim().toLowerCase();
     if (q) {
       const matchEmail = (u.email || '').toLowerCase().includes(q);
@@ -808,7 +817,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight font-heading">
-            Millennium Agency Launchpad Admin
+            Marketing Launchpad by Millennium Agency Admin
           </h1>
           <p className="text-xs text-slate-300 mt-1 max-w-xl">
             Real-time management of client organizations, generation limits, subscription revenue, and tool access. Signed in as{' '}
@@ -990,7 +999,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       {activeTab === 'dashboard' && (
         <div className="space-y-6">
           {/* Key Metric Stat Cards */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
             <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
               <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Total Users</span>
               <div className="text-2xl font-extrabold text-slate-900 mt-1">{totalUsersCount}</div>
@@ -1013,22 +1022,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Database</span>
               <div className="text-lg font-extrabold text-emerald-700 mt-1">Cloud Firestore</div>
               <span className="text-[10px] text-emerald-600 font-medium">Enterprise edition</span>
-            </div>
-
-            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Nonprofit Ratio</span>
-              <div className="text-2xl font-extrabold text-slate-900 mt-1">
-                {totalUsersCount > 0 ? Math.round((usersByOrgType.nonprofit / totalUsersCount) * 100) : 0}%
-              </div>
-              <span className="text-[10px] text-slate-500 font-medium">{usersByOrgType.nonprofit} Nonprofits</span>
-            </div>
-
-            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Startups</span>
-              <div className="text-2xl font-extrabold text-slate-900 mt-1">
-                {usersByOrgType.startup}
-              </div>
-              <span className="text-[10px] text-slate-500 font-medium">Seed & venture</span>
             </div>
           </div>
 
@@ -1122,7 +1115,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   {platformSettings.inviteOnlyMode ? (
                     <>
                       <div className="flex items-center justify-between pt-1">
-                        <span className="font-medium text-rose-700">Complimentary Launchpad</span>
+                        <span className="font-medium text-rose-700">Complimentary Marketing Launchpad</span>
                         <span className="font-mono font-bold text-slate-900">{usersByPlan.complimentary} orgs</span>
                       </div>
                       <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
@@ -1159,27 +1152,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       </div>
                     </>
                   )}
-                </div>
-              </div>
-
-              {/* By Org Type */}
-              <div className="pt-3 border-t border-slate-100">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-2">
-                  Distribution by Sector
-                </span>
-                <div className="grid grid-cols-2 gap-3 text-center">
-                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
-                    <span className="text-xl font-extrabold text-emerald-800">{usersByOrgType.nonprofit}</span>
-                    <p className="text-[11px] font-bold text-emerald-900 mt-0.5">Nonprofits</p>
-                    <p className="text-[10px] text-emerald-700">
-                      {platformSettings.inviteOnlyMode ? '501(c)(3) mission focus' : '25% discount eligible'}
-                    </p>
-                  </div>
-                  <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200">
-                    <span className="text-xl font-extrabold text-indigo-800">{usersByOrgType.startup}</span>
-                    <p className="text-[11px] font-bold text-indigo-900 mt-0.5">Startups</p>
-                    <p className="text-[10px] text-indigo-700">Seed & Venture focus</p>
-                  </div>
                 </div>
               </div>
             </div>
@@ -1234,16 +1206,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 {!platformSettings.inviteOnlyMode && <option value="team">Agency Team</option>}
                 <option value="complimentary">Complimentary</option>
               </select>
-
-              <select
-                value={userOrgFilter}
-                onChange={(e) => setUserOrgFilter(e.target.value)}
-                className="py-1.5 px-2.5 rounded-xl border border-slate-200 bg-slate-50 text-slate-700 font-medium"
-              >
-                <option value="all">All Org Types</option>
-                <option value="Nonprofit">Nonprofit</option>
-                <option value="Startup">Startup</option>
-              </select>
             </div>
           </div>
 
@@ -1253,7 +1215,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               <thead className="bg-slate-50 text-slate-500 uppercase text-[10px] font-bold border-b border-slate-200">
                 <tr>
                   <th className="py-2.5 px-4">User / Organization</th>
-                  <th className="py-2.5 px-4">Type</th>
                   <th className="py-2.5 px-4">Plan</th>
                   <th className="py-2.5 px-4">Usage (Mtd)</th>
                   <th className="py-2.5 px-4">Status</th>
@@ -1265,7 +1226,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               <tbody className="divide-y divide-slate-100">
                 {filteredUsers.map((u) => {
                   const p = plans.find((pl) => pl.id === u.planId);
-                  const isNp = u.organizationProfile?.type === 'Nonprofit';
 
                   return (
                     <tr
@@ -1292,23 +1252,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         </div>
                       </td>
 
-                      <td className="py-3 px-4">
-                        <span
-                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
-                            isNp
-                              ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                              : 'bg-indigo-50 text-indigo-800 border border-indigo-200'
-                          }`}
-                        >
-                          {u.organizationProfile?.type || 'Startup'}
-                        </span>
-                      </td>
-
                       <td className="py-3 px-4 font-semibold text-slate-800">
                         {p?.name}
-                        {isNp && u.nonprofitDiscountApproved && (
-                          <div className="text-[10px] text-emerald-600 font-medium">25% Discount</div>
-                        )}
                       </td>
 
                       <td className="py-3 px-4">
@@ -1359,18 +1304,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 })}
                 {filteredUsers.length === 0 && (
                   <tr>
-                    <td colSpan={8} className="py-10 px-4 text-center text-xs text-slate-500">
+                    <td colSpan={7} className="py-10 px-4 text-center text-xs text-slate-500">
                       <p className="font-semibold text-slate-700">No matching users found</p>
                       <p className="text-[11px] text-slate-400 mt-1">
                         Try adjusting your email or organization filter.
                       </p>
-                      {(userSearch || userPlanFilter !== 'all' || userOrgFilter !== 'all') && (
+                      {(userSearch || userPlanFilter !== 'all') && (
                         <button
                           type="button"
                           onClick={() => {
                             setUserSearch('');
                             setUserPlanFilter('all');
-                            setUserOrgFilter('all');
                           }}
                           className="mt-3 px-3 py-1.5 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold cursor-pointer"
                         >
@@ -1614,7 +1558,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   <h2 className="text-lg font-bold font-heading">{selectedUserDetail.name}</h2>
                   <p className="text-xs text-slate-400 font-mono">{selectedUserDetail.email}</p>
                   <p className="text-xs text-rose-300 mt-0.5">
-                    {selectedUserDetail.organizationProfile?.orgName} ({selectedUserDetail.organizationProfile?.type})
+                    {selectedUserDetail.organizationProfile?.orgName || 'No org configured'}
                   </p>
                 </div>
               </div>
@@ -1698,32 +1642,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 </div>
               </div>
 
-              {/* Nonprofit Discount & Moderation */}
-              <div className={`grid gap-3 pt-2 ${platformSettings.inviteOnlyMode ? 'grid-cols-1' : 'grid-cols-2'}`}>
-                {!platformSettings.inviteOnlyMode && (
-                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-                    <span className="font-bold text-slate-800 text-[11px] block">Nonprofit 25% Discount</span>
-                    <p className="text-[10px] text-slate-500">
-                      Status: {selectedUserDetail.nonprofitDiscountApproved ? 'APPROVED' : 'PENDING / REVOKED'}
-                    </p>
-                    <button
-                      onClick={() =>
-                        handleToggleNonprofitDiscount(
-                          selectedUserDetail.id,
-                          selectedUserDetail.nonprofitDiscountApproved
-                        )
-                      }
-                      className={`w-full py-1.5 rounded-lg text-xs font-bold ${
-                        selectedUserDetail.nonprofitDiscountApproved
-                          ? 'bg-amber-100 text-amber-800 hover:bg-amber-200'
-                          : 'bg-emerald-600 text-white hover:bg-emerald-700'
-                      }`}
-                    >
-                      {selectedUserDetail.nonprofitDiscountApproved ? 'Revoke Discount' : 'Approve 25% Discount'}
-                    </button>
-                  </div>
-                )}
-
+              {/* Account Moderation */}
+              <div className="pt-2">
                 <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
                   <span className="font-bold text-slate-800 text-[11px] block">Account Status</span>
                   <p className="text-[10px] text-slate-500">Status: {selectedUserDetail.status.toUpperCase()}</p>
@@ -2354,34 +2274,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Organization Category</label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setInviteOrgType('Nonprofit')}
-                    className={`py-2 px-3 rounded-lg border text-xs font-bold ${
-                      inviteOrgType === 'Nonprofit'
-                        ? 'border-emerald-500 bg-emerald-50 text-emerald-800'
-                        : 'border-slate-200 text-slate-600'
-                    }`}
-                  >
-                    Nonprofit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setInviteOrgType('Startup')}
-                    className={`py-2 px-3 rounded-lg border text-xs font-bold ${
-                      inviteOrgType === 'Startup'
-                        ? 'border-indigo-500 bg-indigo-50 text-indigo-800'
-                        : 'border-slate-200 text-slate-600'
-                    }`}
-                  >
-                    Startup
-                  </button>
-                </div>
-              </div>
-
               <button
                 type="submit"
                 className="w-full py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold"
@@ -2467,11 +2359,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 price: String(p.price),
                 generationLimit: String(p.generationLimit),
               };
-              const draftPriceNum = Number(draft.price);
-              const previewNonprofitPrice =
-                Number.isFinite(draftPriceNum) && draftPriceNum >= 0
-                  ? Math.round(draftPriceNum * 0.75 * 100) / 100
-                  : p.priceNonprofit;
 
               return (
                 <div
@@ -2499,9 +2386,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         onChange={(e) => handlePlanDraftChange(p.id, 'price', e.target.value)}
                         className="w-full px-3 py-1.5 text-xs font-mono font-bold rounded-lg border border-slate-300 bg-white disabled:bg-slate-100 disabled:text-slate-400 focus:outline-none focus:ring-2 focus:ring-rose-500"
                       />
-                      <span className="text-[10px] text-slate-400 mt-0.5 block">
-                        Nonprofit 25% discount price: ${previewNonprofitPrice}
-                      </span>
                     </div>
                   )}
 
@@ -2574,7 +2458,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             <div>
               <h3 className="text-sm font-bold text-slate-900">AI Marketing Tool Availability</h3>
               <p className="text-xs text-slate-500">
-                Enable, disable, or adjust minimum tier requirements for individual Launchpad tools.
+                Enable, disable, or adjust minimum tier requirements for individual Marketing Launchpad tools.
               </p>
             </div>
           </div>
@@ -2589,8 +2473,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       {t.category}
                     </span>
                     {t.forOrgType && (
-                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-50 text-purple-700">
-                        {t.forOrgType} Only
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border whitespace-nowrap ${
+                          t.forOrgType === 'Nonprofit'
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                            : 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                        }`}
+                      >
+                        {t.forOrgType === 'Nonprofit' ? 'For Nonprofits' : 'For Startups'}
                       </span>
                     )}
                   </div>
@@ -2660,42 +2550,95 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
        * TAB 8: AGENCY BRANDING & SETTINGS
        * ===================================================================== */}
       {activeTab === 'settings' && (
-        <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-6 max-w-2xl">
+        <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-6 max-w-4xl">
           <div className="pb-3 border-b border-slate-100">
             <h3 className="text-sm font-bold text-slate-900">Agency Branding & Production Configurations</h3>
             <p className="text-xs text-slate-500">
-              Customize the partner agency persona, Calendly links, and review POC connection modes.
+              Customize partner agency details, consultation links, Invite-Only Mode, and the House Style Guide used across every AI tool.
             </p>
           </div>
 
+          {agencySettingsError && (
+            <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+              <span>{agencySettingsError}</span>
+            </div>
+          )}
+
           <div className="space-y-4 text-xs">
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1">Agency Name</label>
-              <input
-                type="text"
-                value={settings.agencyName}
-                onChange={(e) => setSettings({ ...settings, agencyName: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300"
-              />
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Agency Name</label>
+                <input
+                  type="text"
+                  disabled={!isSuperAdmin}
+                  value={settings.agencyName}
+                  onChange={(e) => setSettings({ ...settings, agencyName: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 disabled:text-slate-500"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Calendly Consultation Link</label>
+                <input
+                  type="text"
+                  disabled={!isSuperAdmin}
+                  value={settings.bookingUrl}
+                  onChange={(e) => setSettings({ ...settings, bookingUrl: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono disabled:bg-slate-100 disabled:text-slate-500"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Agency Contact Email</label>
+                <input
+                  type="email"
+                  disabled={!isSuperAdmin}
+                  value={settings.contactEmail}
+                  onChange={(e) => setSettings({ ...settings, contactEmail: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 disabled:bg-slate-100 disabled:text-slate-500"
+                />
+              </div>
             </div>
 
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1">Calendly Consultation Link</label>
-              <input
-                type="text"
-                value={settings.bookingUrl}
-                onChange={(e) => setSettings({ ...settings, bookingUrl: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono"
-              />
-            </div>
+            {/* House Style Guide Editor */}
+            <div className="pt-2 space-y-2">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <label htmlFor="house-style-guide" className="block font-bold text-slate-900">
+                    House Style Guide
+                  </label>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Appended to the system instruction for every tool generation. Leave empty to use the built-in Millennium Agency default.
+                  </p>
+                </div>
 
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1">Agency Contact Email</label>
-              <input
-                type="email"
-                value={settings.contactEmail}
-                onChange={(e) => setSettings({ ...settings, contactEmail: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                {isSuperAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => setSettings({ ...settings, houseStyleGuide: DEFAULT_HOUSE_STYLE_GUIDE })}
+                    className="self-start sm:self-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 text-[11px] font-semibold whitespace-nowrap cursor-pointer"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    <span>Reset to Default</span>
+                  </button>
+                )}
+              </div>
+
+              {!settings.houseStyleGuide.trim() && (
+                <div className="px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900">
+                  This field is currently empty, so generations will automatically use the built-in Millennium Agency default House Style Guide.
+                </div>
+              )}
+
+              <textarea
+                id="house-style-guide"
+                rows={18}
+                disabled={!isSuperAdmin}
+                value={settings.houseStyleGuide}
+                onChange={(e) => setSettings({ ...settings, houseStyleGuide: e.target.value })}
+                placeholder="Enter custom House Style Guide instructions, or leave empty to use the built-in Millennium Agency default..."
+                className="w-full px-3.5 py-3 rounded-xl border border-slate-300 font-mono text-[11px] leading-relaxed text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-rose-500 disabled:bg-slate-100 disabled:text-slate-500 resize-y"
               />
             </div>
 
@@ -2759,17 +2702,28 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               </div>
             </div>
 
-            <div className="pt-4 border-t border-slate-200 flex justify-end items-center">
-              <button
-                onClick={() => {
-                  dataService.updateSettings(settings);
-                  notify('Settings saved successfully');
-                }}
-                className="px-5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-bold"
-              >
-                Save Settings
-              </button>
-            </div>
+            {isSuperAdmin && (
+              <div className="pt-4 border-t border-slate-200 flex justify-between items-center gap-3">
+                <span className="text-[11px] text-slate-500">
+                  {settings.updatedAt
+                    ? `Last saved ${new Date(settings.updatedAt).toLocaleString()}`
+                    : 'Using default agency configuration'}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleSaveAgencySettings}
+                  disabled={isSavingAgencySettings}
+                  className="px-5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  {isSavingAgencySettings ? (
+                    <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                  ) : (
+                    <Save className="w-3.5 h-3.5" />
+                  )}
+                  <span>{isSavingAgencySettings ? 'Saving...' : 'Save Settings'}</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
