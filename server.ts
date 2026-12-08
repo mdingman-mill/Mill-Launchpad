@@ -1834,6 +1834,219 @@ export async function handleAcceptInvite(
   }
 }
 
+// 7b. Public Invite Request Rate Limiter & Handlers
+const inviteRequestRateLimitMap = new Map<string, number[]>();
+const INVITE_REQUEST_WINDOW_MS = 15 * 60 * 1000;
+const MAX_INVITE_REQUESTS_PER_WINDOW = 5;
+
+export async function handleCreateInviteRequest(
+  body: any,
+  clientKey?: string
+): Promise<{ status: number; data: any }> {
+  try {
+    const key = (clientKey || 'unknown').trim().slice(0, 128);
+    const nowMs = Date.now();
+    const recent = (inviteRequestRateLimitMap.get(key) || []).filter(
+      (t) => nowMs - t < INVITE_REQUEST_WINDOW_MS
+    );
+    if (recent.length >= MAX_INVITE_REQUESTS_PER_WINDOW) {
+      return {
+        status: 429,
+        data: { error: 'Too many requests from your network. Please wait a few minutes and try again.' },
+      };
+    }
+
+    const name = typeof body?.name === 'string' ? body.name.trim().slice(0, 120) : '';
+    const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const organizationName =
+      typeof body?.organizationName === 'string' ? body.organizationName.trim().slice(0, 150) : '';
+    const website = typeof body?.website === 'string' ? body.website.trim().slice(0, 300) : '';
+    const notes = typeof body?.notes === 'string' ? body.notes.trim().slice(0, 1000) : '';
+
+    if (!name || name.length < 2) {
+      return { status: 400, data: { error: 'Please enter your full name.' } };
+    }
+    if (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return { status: 400, data: { error: 'Please enter a valid work email address.' } };
+    }
+    if (!organizationName || organizationName.length < 2) {
+      return { status: 400, data: { error: 'Please enter your organization or company name.' } };
+    }
+
+    recent.push(nowMs);
+    inviteRequestRateLimitMap.set(key, recent);
+
+    const now = new Date().toISOString();
+
+    // Check if there is already a pending request for this email
+    const existingSnap = await adminDb
+      .collection('inviteRequests')
+      .where('email', '==', email)
+      .get();
+    const existingPendingDoc = existingSnap.docs.find((d) => d.data()?.status === 'pending');
+
+    if (existingPendingDoc) {
+      const existingData = existingPendingDoc.data();
+      const updatedRecord = {
+        ...existingData,
+        id: existingPendingDoc.id,
+        name,
+        email,
+        organizationName,
+        website,
+        notes,
+        status: 'pending',
+        updatedAt: now,
+      };
+      await existingPendingDoc.ref.set(updatedRecord, { merge: true });
+      return { status: 200, data: { request: updatedRecord, alreadyPending: true } };
+    }
+
+    const reqRef = adminDb.collection('inviteRequests').doc();
+    const record = {
+      id: reqRef.id,
+      name,
+      email,
+      organizationName,
+      website,
+      notes,
+      status: 'pending',
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    await reqRef.set(record);
+    await logServerAudit(
+      'INVITE_REQUEST_SUBMITTED',
+      `Landing page invite request submitted by ${name} (${email}) for ${organizationName}`,
+      { uid: 'landing_visitor', email, name }
+    );
+
+    return { status: 201, data: { request: record, alreadyPending: false } };
+  } catch (err: any) {
+    console.error('[Create Invite Request Error]:', err?.message || err);
+    return { status: 500, data: { error: 'Unable to submit invite request right now. Please try again.' } };
+  }
+}
+
+export async function handleGetInviteRequests(authHeader?: string | null): Promise<{ status: number; data: any }> {
+  try {
+    await requireSuperAdmin(authHeader);
+    const snap = await adminDb.collection('inviteRequests').get();
+    const requests = snap.docs
+      .map((d) => ({ id: d.id, ...d.data() }))
+      .sort((a: any, b: any) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+    return { status: 200, data: { requests } };
+  } catch (err: any) {
+    return { status: err.status || 500, data: { error: err.message } };
+  }
+}
+
+export async function handleApproveInviteRequest(
+  authHeader: string | null | undefined,
+  requestId?: string
+): Promise<{ status: number; data: any }> {
+  try {
+    const verified = await requireSuperAdmin(authHeader);
+    if (!isValidFirestoreId(requestId)) {
+      return { status: 400, data: { error: 'Valid Request ID is required' } };
+    }
+
+    const reqRef = adminDb.collection('inviteRequests').doc(requestId);
+    const reqSnap = await reqRef.get();
+    if (!reqSnap.exists) {
+      return { status: 404, data: { error: 'Invite request not found' } };
+    }
+
+    const reqData = reqSnap.data()!;
+    const email = typeof reqData.email === 'string' ? reqData.email.trim().toLowerCase() : '';
+    if (!email) {
+      return { status: 400, data: { error: 'Request is missing a valid email address' } };
+    }
+
+    const now = new Date().toISOString();
+    const inviteRef = adminDb.collection('invites').doc();
+    const orgLabel = reqData.organizationName ? ` (${String(reqData.organizationName).slice(0, 100)})` : '';
+    const inviteData = {
+      id: inviteRef.id,
+      email,
+      plan: 'complimentary',
+      status: 'pending',
+      createdBy: verified.uid,
+      createdByEmail: verified.email || '',
+      createdAt: now,
+      expiresAt: null,
+      note: `Approved from landing page request${orgLabel}`.slice(0, 500),
+    };
+
+    const updatedRequest = {
+      ...reqData,
+      id: requestId,
+      status: 'approved',
+      inviteId: inviteRef.id,
+      reviewedBy: verified.uid,
+      reviewedByEmail: verified.email || '',
+      reviewedAt: now,
+      updatedAt: now,
+    };
+
+    await Promise.all([
+      inviteRef.set(inviteData),
+      reqRef.set(updatedRequest, { merge: true }),
+    ]);
+
+    await Promise.all([
+      logServerAudit('INVITE_CREATED', `Created complimentary invite for ${email} from request ${requestId}`, verified),
+      logServerAudit('INVITE_REQUEST_APPROVED', `Approved invite request for ${email}${orgLabel}`, verified),
+    ]);
+
+    return { status: 200, data: { request: updatedRequest, invite: inviteData } };
+  } catch (err: any) {
+    return { status: err.status || 500, data: { error: err.message } };
+  }
+}
+
+export async function handleDeclineInviteRequest(
+  authHeader: string | null | undefined,
+  requestId?: string
+): Promise<{ status: number; data: any }> {
+  try {
+    const verified = await requireSuperAdmin(authHeader);
+    if (!isValidFirestoreId(requestId)) {
+      return { status: 400, data: { error: 'Valid Request ID is required' } };
+    }
+
+    const reqRef = adminDb.collection('inviteRequests').doc(requestId);
+    const reqSnap = await reqRef.get();
+    if (!reqSnap.exists) {
+      return { status: 404, data: { error: 'Invite request not found' } };
+    }
+
+    const reqData = reqSnap.data()!;
+    const now = new Date().toISOString();
+    const updatedRequest = {
+      ...reqData,
+      id: requestId,
+      status: 'declined',
+      reviewedBy: verified.uid,
+      reviewedByEmail: verified.email || '',
+      reviewedAt: now,
+      updatedAt: now,
+    };
+
+    await reqRef.set(updatedRequest, { merge: true });
+    await logServerAudit(
+      'INVITE_REQUEST_DECLINED',
+      `Declined invite request for ${reqData.email || requestId}`,
+      verified
+    );
+
+    return { status: 200, data: { request: updatedRequest } };
+  } catch (err: any) {
+    return { status: err.status || 500, data: { error: err.message } };
+  }
+}
+
 // 8. Super admin update user / organization plan
 export async function handleUpdateUserPlan(
   authHeader: string | null | undefined,
@@ -4515,6 +4728,30 @@ if (process.env.SERVERLESS !== 'true') {
   // Accept invite via link
   app.post('/api/invites/:id/accept', async (req, res) => {
     const result = await handleAcceptInvite(req.headers.authorization, req.params.id);
+    res.status(result.status).json(result.data);
+  });
+
+  // Public invite requests (landing page) & admin review
+  app.post('/api/invite-requests', async (req, res) => {
+    const forwarded = req.headers['x-forwarded-for'];
+    const clientIp =
+      typeof forwarded === 'string' ? forwarded.split(',')[0]?.trim() : req.ip || 'unknown';
+    const result = await handleCreateInviteRequest(req.body, clientIp);
+    res.status(result.status).json(result.data);
+  });
+
+  app.get('/api/invite-requests', async (req, res) => {
+    const result = await handleGetInviteRequests(req.headers.authorization);
+    res.status(result.status).json(result.data);
+  });
+
+  app.post('/api/invite-requests/:id/approve', async (req, res) => {
+    const result = await handleApproveInviteRequest(req.headers.authorization, req.params.id);
+    res.status(result.status).json(result.data);
+  });
+
+  app.post('/api/invite-requests/:id/decline', async (req, res) => {
+    const result = await handleDeclineInviteRequest(req.headers.authorization, req.params.id);
     res.status(result.status).json(result.data);
   });
 

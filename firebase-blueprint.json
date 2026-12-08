@@ -119,6 +119,27 @@
       },
       "required": ["id", "email", "status", "createdAt"]
     },
+    "InviteRequest": {
+      "title": "InviteRequest",
+      "description": "Access request submitted from the public landing page",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique invite request ID" },
+        "name": { "type": "string", "maxLength": 120, "description": "Requester full name" },
+        "email": { "type": "string", "format": "email", "maxLength": 254, "description": "Requester email address" },
+        "organizationName": { "type": "string", "maxLength": 150, "description": "Organization or company name" },
+        "website": { "type": "string", "maxLength": 300, "description": "Optional organization website" },
+        "notes": { "type": "string", "maxLength": 1000, "description": "Optional marketing goals or context" },
+        "status": { "type": "string", "enum": ["pending", "approved", "declined"], "description": "Review status" },
+        "inviteId": { "type": "string", "description": "Issued complimentary invite ID when approved" },
+        "createdAt": { "type": "string", "description": "Submission timestamp" },
+        "updatedAt": { "type": "string", "description": "Last update timestamp" },
+        "reviewedBy": { "type": "string", "description": "UID of admin who reviewed the request" },
+        "reviewedByEmail": { "type": "string", "format": "email", "description": "Email of admin who reviewed the request" },
+        "reviewedAt": { "type": "string", "description": "Review timestamp" }
+      },
+      "required": ["id", "name", "email", "organizationName", "status", "createdAt", "updatedAt"]
+    },
     "AuditLog": {
       "title": "AuditLog",
       "description": "Audit trail recording system actions and generations",
@@ -213,6 +234,10 @@
     "/invites/{inviteId}": {
       "schema": "Invite",
       "description": "Top-level complimentary access invites"
+    },
+    "/inviteRequests/{requestId}": {
+      "schema": "InviteRequest",
+      "description": "Access requests submitted from the public landing page"
     },
     "/settings/{settingId}": {
       "schema": "PlatformSettings",

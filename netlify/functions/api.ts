@@ -15,6 +15,10 @@ import {
   handleRevokeInvite,
   handleGetInvite,
   handleAcceptInvite,
+  handleCreateInviteRequest,
+  handleGetInviteRequests,
+  handleApproveInviteRequest,
+  handleDeclineInviteRequest,
   handleUpdateUserPlan,
   handleUpdateUserRole,
   handleAdminUserAction,
@@ -195,6 +199,46 @@ export default async (req: Request): Promise<Response> => {
     if (method === 'GET' && getInviteMatch) {
       const inviteId = decodeURIComponent(getInviteMatch[1]);
       const result = await handleGetInvite(inviteId, authHeader);
+      return new Response(JSON.stringify(result.data), {
+        status: result.status,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+
+    // 7b. Landing page invite requests: /api/invite-requests
+    if (method === 'POST' && pathname === '/api/invite-requests') {
+      const body = await req.json().catch(() => ({}));
+      const forwarded = req.headers.get('x-forwarded-for') || req.headers.get('x-nf-client-connection-ip') || '';
+      const clientIp = forwarded.split(',')[0]?.trim() || 'netlify-visitor';
+      const result = await handleCreateInviteRequest(body, clientIp);
+      return new Response(JSON.stringify(result.data), {
+        status: result.status,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+
+    if (method === 'GET' && pathname === '/api/invite-requests') {
+      const result = await handleGetInviteRequests(authHeader);
+      return new Response(JSON.stringify(result.data), {
+        status: result.status,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+
+    const approveReqMatch = pathname.match(/^\/api\/invite-requests\/([^/]+)\/approve$/);
+    if (method === 'POST' && approveReqMatch) {
+      const requestId = decodeURIComponent(approveReqMatch[1]);
+      const result = await handleApproveInviteRequest(authHeader, requestId);
+      return new Response(JSON.stringify(result.data), {
+        status: result.status,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+
+    const declineReqMatch = pathname.match(/^\/api\/invite-requests\/([^/]+)\/decline$/);
+    if (method === 'POST' && declineReqMatch) {
+      const requestId = decodeURIComponent(declineReqMatch[1]);
+      const result = await handleDeclineInviteRequest(authHeader, requestId);
       return new Response(JSON.stringify(result.data), {
         status: result.status,
         headers: { 'Content-Type': 'application/json', ...corsHeaders },

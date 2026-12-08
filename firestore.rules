@@ -223,6 +223,9 @@ service cloud.firestore {
           'INVITE_CREATED',
           'INVITE_ACCEPTED',
           'INVITE_REVOKED',
+          'INVITE_REQUEST_SUBMITTED',
+          'INVITE_REQUEST_APPROVED',
+          'INVITE_REQUEST_DECLINED',
           'TEAM_CREATED',
           'TEAM_DELETED',
           'TEAM_RENAMED',
@@ -260,6 +263,13 @@ service cloud.firestore {
       allow get: if isValidId(inviteId) && (hasVerifiedEmailMatch(resource.data.email) || isAdmin());
       allow list: if hasVerifiedEmailMatch(resource.data.email) || isAdmin();
       allow write: if isAdmin();
+    }
+
+    // Public Invite Requests (submitted via rate-limited server endpoint; admin read only)
+    match /inviteRequests/{requestId} {
+      allow get: if isValidId(requestId) && isAdmin();
+      allow list: if isAdmin();
+      allow write: if false;
     }
 
     // Global Platform Settings (Managed strictly via Server Admin SDK)

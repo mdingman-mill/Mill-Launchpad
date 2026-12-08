@@ -30,6 +30,7 @@ import {
   TeamSummary,
   UserTeamsResponse,
   AdminOrganizationSummary,
+  InviteRequest,
 } from '../types';
 
 /**
@@ -1153,6 +1154,81 @@ class DataService {
       this.setCachedOrganization(data.organization as Organization);
     }
     return data.user as User;
+  }
+
+  /* =========================================================================
+   * INVITE REQUESTS (Landing Page Public Submission & Admin Review)
+   * ========================================================================= */
+  public async submitInviteRequest(payload: {
+    name: string;
+    email: string;
+    organizationName: string;
+    website?: string;
+    notes?: string;
+  }): Promise<{ request: InviteRequest; alreadyPending?: boolean }> {
+    const res = await fetch('/api/invite-requests', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Unable to submit invite request');
+    }
+    const data = await res.json();
+    return {
+      request: data.request as InviteRequest,
+      alreadyPending: Boolean(data.alreadyPending),
+    };
+  }
+
+  public async fetchInviteRequests(): Promise<InviteRequest[]> {
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) return [];
+      const res = await fetch('/api/invite-requests', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) throw new Error('Failed to fetch invite requests');
+      const data = await res.json();
+      return (data.requests || []) as InviteRequest[];
+    } catch (err) {
+      console.error('Error fetching invite requests:', err);
+      return [];
+    }
+  }
+
+  public async approveInviteRequest(requestId: string): Promise<{ request: InviteRequest; invite: Invite }> {
+    const token = await auth.currentUser?.getIdToken();
+    if (!token) throw new Error('Not authenticated');
+    const res = await fetch(`/api/invite-requests/${encodeURIComponent(requestId)}/approve`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Failed to approve invite request');
+    }
+    const data = await res.json();
+    return {
+      request: data.request as InviteRequest,
+      invite: data.invite as Invite,
+    };
+  }
+
+  public async declineInviteRequest(requestId: string): Promise<InviteRequest> {
+    const token = await auth.currentUser?.getIdToken();
+    if (!token) throw new Error('Not authenticated');
+    const res = await fetch(`/api/invite-requests/${encodeURIComponent(requestId)}/decline`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Failed to decline invite request');
+    }
+    const data = await res.json();
+    return data.request as InviteRequest;
   }
 
   public async updateUserPlanServer(userId: string, planId: string): Promise<void> {

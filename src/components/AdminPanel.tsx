@@ -10,6 +10,7 @@ import {
   PlatformSettings,
   UserRole,
   Invite,
+  InviteRequest,
   PlanId,
   AdminOrganizationSummary,
 } from '../types';
@@ -89,9 +90,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [tools, setTools] = useState<ToolDefinition[]>(() => dataService.getTools());
   const [settings, setSettings] = useState<AgencySettings>(() => dataService.getSettings());
 
-  // Invites state
+  // Invites & Requests state
   const [invites, setInvites] = useState<Invite[]>([]);
+  const [inviteRequests, setInviteRequests] = useState<InviteRequest[]>([]);
   const [isLoadingInvites, setIsLoadingInvites] = useState(false);
+  const [busyInviteRequestId, setBusyInviteRequestId] = useState<string | null>(null);
   const [newInviteEmail, setNewInviteEmail] = useState('');
   const [newInviteNote, setNewInviteNote] = useState('');
   const [newInviteExpiresAt, setNewInviteExpiresAt] = useState('');
@@ -166,8 +169,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const refreshInvites = async () => {
     try {
       setIsLoadingInvites(true);
-      const list = await dataService.fetchInvites();
+      const [list, requests] = await Promise.all([
+        dataService.fetchInvites(),
+        dataService.fetchInviteRequests(),
+      ]);
       setInvites(list);
+      setInviteRequests(requests);
     } catch (err: any) {
       console.error('Failed to load invites:', err);
     } finally {
@@ -419,6 +426,33 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       setTimeout(() => setCopiedInviteId(null), 2500);
       notify(`Invite link copied: /invite/${inviteId}`);
     });
+  };
+
+  const handleApproveInviteRequest = async (reqItem: InviteRequest) => {
+    try {
+      setBusyInviteRequestId(reqItem.id);
+      const { invite } = await dataService.approveInviteRequest(reqItem.id);
+      await refreshInvites();
+      refreshAll();
+      notify(`Approved ${reqItem.email} and created complimentary invite (${invite.id}). Copy the link below to share.`);
+    } catch (err: any) {
+      notify(`Failed to approve invite request: ${err.message}`);
+    } finally {
+      setBusyInviteRequestId(null);
+    }
+  };
+
+  const handleDeclineInviteRequest = async (reqItem: InviteRequest) => {
+    try {
+      setBusyInviteRequestId(reqItem.id);
+      await dataService.declineInviteRequest(reqItem.id);
+      await refreshInvites();
+      notify(`Declined invite request from ${reqItem.email}`);
+    } catch (err: any) {
+      notify(`Failed to decline invite request: ${err.message}`);
+    } finally {
+      setBusyInviteRequestId(null);
+    }
   };
 
   const handleGrantBonus = async (userId: string, amount: number) => {
@@ -752,7 +786,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           icon: Building2,
           meta: String(adminOrganizations.length),
         },
-        { key: 'invites', label: 'Invites', icon: Mail, meta: String(invites.length) },
+        {
+          key: 'invites',
+          label: 'Invites',
+          icon: Mail,
+          meta:
+            inviteRequests.filter((r) => r.status === 'pending').length > 0
+              ? `${inviteRequests.filter((r) => r.status === 'pending').length} req`
+              : String(invites.length),
+        },
       ],
     },
     {
@@ -1923,6 +1965,132 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+
+          {/* Incoming Invite Requests from Landing Page */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
+              <div>
+                <div className="flex items-center gap-2">
+                  <h3 className="text-sm font-bold text-slate-900">Incoming Invite Requests</h3>
+                  {inviteRequests.filter((r) => r.status === 'pending').length > 0 && (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                      {inviteRequests.filter((r) => r.status === 'pending').length} pending
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-slate-500">
+                  Access inquiries submitted via the Marketing Launchpad landing page form.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={refreshInvites}
+                disabled={isLoadingInvites}
+                className="px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 flex items-center gap-1.5 self-start sm:self-auto cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isLoadingInvites ? 'animate-spin' : ''}`} />
+                <span>Refresh</span>
+              </button>
+            </div>
+
+            {inviteRequests.length === 0 ? (
+              <p className="text-xs text-slate-500 py-4 text-center">
+                No invite requests submitted yet.
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 text-slate-500 uppercase text-[10px] font-bold border-b border-slate-200">
+                    <tr>
+                      <th className="py-2.5 px-3">Contact</th>
+                      <th className="py-2.5 px-3">Organization</th>
+                      <th className="py-2.5 px-3">Focus / Notes</th>
+                      <th className="py-2.5 px-3">Submitted</th>
+                      <th className="py-2.5 px-3">Status</th>
+                      <th className="py-2.5 px-3 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {inviteRequests.map((reqItem) => {
+                      const isPendingReq = reqItem.status === 'pending';
+                      const isApprovedReq = reqItem.status === 'approved';
+                      const busy = busyInviteRequestId === reqItem.id;
+                      return (
+                        <tr key={reqItem.id} className="hover:bg-slate-50 transition-colors">
+                          <td className="py-3 px-3">
+                            <div className="font-bold text-slate-900">{reqItem.name}</div>
+                            <div className="font-mono text-[11px] text-slate-600">{reqItem.email}</div>
+                          </td>
+                          <td className="py-3 px-3">
+                            <div className="font-semibold text-slate-800">{reqItem.organizationName}</div>
+                            {reqItem.website && (
+                              <div className="text-[11px] text-slate-500 truncate max-w-[180px]">
+                                {reqItem.website}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3 px-3 text-slate-600 text-[11px] max-w-[240px]">
+                            <p className="line-clamp-2">{reqItem.notes || '—'}</p>
+                          </td>
+                          <td className="py-3 px-3 text-slate-500 text-[11px] whitespace-nowrap">
+                            {new Date(reqItem.createdAt).toLocaleDateString()}
+                          </td>
+                          <td className="py-3 px-3">
+                            {isPendingReq ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                Pending
+                              </span>
+                            ) : isApprovedReq ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                Approved
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
+                                Declined
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-3 px-3 text-right whitespace-nowrap">
+                            {isPendingReq ? (
+                              <div className="flex items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => handleApproveInviteRequest(reqItem)}
+                                  className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer transition-colors"
+                                >
+                                  {busy ? 'Working...' : 'Approve & Issue Invite'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => handleDeclineInviteRequest(reqItem)}
+                                  className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-700 text-xs font-semibold cursor-pointer transition-colors"
+                                >
+                                  Decline
+                                </button>
+                              </div>
+                            ) : isApprovedReq && reqItem.inviteId ? (
+                              <button
+                                type="button"
+                                onClick={() => handleCopyInviteLink(reqItem.inviteId!)}
+                                className="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-100 text-xs font-semibold text-slate-700 inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Copy className="w-3 h-3 text-slate-400" />
+                                <span>Copy Invite Link</span>
+                              </button>
+                            ) : (
+                              <span className="text-[11px] text-slate-400">—</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
 
           {/* Invites Ledger */}

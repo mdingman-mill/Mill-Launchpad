@@ -185,6 +185,24 @@ export interface Invite {
   note?: string;
 }
 
+export type InviteRequestStatus = 'pending' | 'approved' | 'declined';
+
+export interface InviteRequest {
+  id: string;
+  name: string;
+  email: string;
+  organizationName: string;
+  website?: string;
+  notes?: string;
+  status: InviteRequestStatus;
+  inviteId?: string;
+  createdAt: string;
+  updatedAt: string;
+  reviewedBy?: string;
+  reviewedByEmail?: string;
+  reviewedAt?: string;
+}
+
 export interface SavedOutput {
   id: string;
   orgId?: string;

@@ -604,7 +604,7 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
 
         {/* Right: Primary Navigation Links (Desktop) */}
-        {currentUser && (
+        {currentUser ? (
           <nav aria-label="Main navigation" className="hidden md:flex items-center gap-1 xl:gap-1.5 text-xs font-bold shrink-0">
             <button
               type="button"
@@ -680,6 +680,33 @@ export const Header: React.FC<HeaderProps> = ({
                 </span>
               </button>
             )}
+          </nav>
+        ) : (
+          <nav aria-label="Landing navigation" className="hidden md:flex items-center gap-6 text-xs font-bold shrink-0">
+            <a
+              href="#workflow"
+              className="text-slate-600 hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+            >
+              How It Works
+            </a>
+            <a
+              href="#tools"
+              className="text-slate-600 hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+            >
+              Marketing Tools
+            </a>
+            <a
+              href="#teams"
+              className="text-slate-600 hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+            >
+              Teams &amp; Voice
+            </a>
+            <a
+              href="#request-invite"
+              className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white transition-colors whitespace-nowrap shrink-0"
+            >
+              Request Invite
+            </a>
           </nav>
         )}
       </div>
