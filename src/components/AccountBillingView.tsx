@@ -1418,6 +1418,7 @@ export const AccountBillingView: React.FC<AccountBillingViewProps> = ({
               <button
                 type="button"
                 onClick={refreshUserTeams}
+                aria-label="Refresh teams"
                 className="p-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-600 cursor-pointer"
                 title="Refresh teams"
               >
@@ -1969,7 +1970,7 @@ export const AccountBillingView: React.FC<AccountBillingViewProps> = ({
                 <p className="text-xs text-slate-500">
                   {inviteOnlyMode
                     ? 'Platform is in Invite-Only Mode. Paid plans and self-upgrades are disabled.'
-                    : 'Every user starts on our complimentary Starter plan with all 8 core tools included.'}
+                    : `Every user starts on our complimentary Starter plan with all ${dataService.getEnabledToolCount()} marketing tools included.`}
                 </p>
               </div>
             </div>

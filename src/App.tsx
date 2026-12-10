@@ -303,21 +303,25 @@ export default function App() {
                     inviteOnlyMode={platformSettings.inviteOnlyMode}
                     initialToolLaunch={pendingToolLaunch}
                     onClearInitialToolLaunch={() => setPendingToolLaunch(null)}
-                    onUsageUpdated={(newOrgUsage, newMemberUsage) => {
+                    onUsageUpdated={(newOrgUsage, newMemberUsage, isSuccessfulGeneration = true, _planLimit, unlimitedGenerations) => {
                       if (currentUser) {
+                        const baseTotal = currentUser.totalGenerations ?? currentUser.generationsUsedThisMonth ?? 0;
                         setCurrentUser({
                           ...currentUser,
                           generationsUsedThisMonth:
                             typeof newMemberUsage === 'number'
                               ? newMemberUsage
-                              : (currentUser.generationsUsedThisMonth || 0) + 1,
-                          totalGenerations: (currentUser.totalGenerations ?? currentUser.generationsUsedThisMonth ?? 0) + 1,
+                              : isSuccessfulGeneration
+                                ? (currentUser.generationsUsedThisMonth || 0) + 1
+                                : currentUser.generationsUsedThisMonth || 0,
+                          totalGenerations: isSuccessfulGeneration ? baseTotal + 1 : baseTotal,
                         });
                       }
                       if (currentOrganization) {
                         setCurrentOrganization({
                           ...currentOrganization,
                           generationsUsedThisMonth: newOrgUsage,
+                          ...(typeof unlimitedGenerations === 'boolean' ? { unlimitedGenerations } : {}),
                         });
                       }
                     }}

@@ -271,6 +271,7 @@ export interface ToolDefinition {
     type?: 'text' | 'textarea' | 'select';
     options?: string[];
     defaultValue?: string;
+    required?: boolean;
   }>;
 }
 

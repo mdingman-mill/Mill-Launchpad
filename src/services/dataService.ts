@@ -56,7 +56,7 @@ export const INITIAL_PLANS: Plan[] = [
     description: 'Essential marketing tools for bootstrapping your mission.',
     features: [
       '50 AI generations per month',
-      'All 8 core marketing & strategy tools',
+      'All 9 marketing tools',
       'Standard generation speed',
       'Saved outputs library',
       'Millennium Agency marketing guides',
@@ -125,6 +125,7 @@ export const INITIAL_TOOLS: ToolDefinition[] = [
         key: 'primaryMissionFocus',
         label: 'Primary Mission / Core Differentiator',
         type: 'textarea',
+        required: true,
         placeholder: 'What is the single most important change you want to make in the world or for your customers?',
       },
       {
@@ -148,6 +149,7 @@ export const INITIAL_TOOLS: ToolDefinition[] = [
         key: 'focusArea',
         label: 'Primary Campaign / Focus Theme',
         type: 'text',
+        required: true,
         placeholder: 'e.g., General brand introduction, Q1 fundraising sprint, new product beta launch',
       },
       {
@@ -171,12 +173,14 @@ export const INITIAL_TOOLS: ToolDefinition[] = [
         key: 'primaryQuarterGoal',
         label: 'Single Most Critical Milestone for Next 90 Days',
         type: 'text',
+        required: true,
         placeholder: 'e.g., Acquire 50 beta users, raise $25,000 for scholarship fund, sign 3 enterprise pilots',
       },
       {
         key: 'weeklyHoursDedicated',
         label: 'Weekly Team Hours Dedicated to Marketing',
         type: 'select',
+        required: true,
         placeholder: 'Select dedicated weekly hours...',
         options: ['2-5 hours/week (Solo Founder)', '5-10 hours/week (Lean Team)', '15+ hours/week (Dedicated Team)'],
       },
@@ -195,6 +199,7 @@ export const INITIAL_TOOLS: ToolDefinition[] = [
         key: 'contentTopic',
         label: 'What story, milestone, or topic do you want to share?',
         type: 'textarea',
+        required: true,
         placeholder: 'e.g., Behind-the-scenes look at our product build, a client breakthrough story, an industry insight',
       },
       {
@@ -218,6 +223,7 @@ export const INITIAL_TOOLS: ToolDefinition[] = [
         key: 'emailType',
         label: 'Campaign Type',
         type: 'select',
+        required: true,
         placeholder: 'Select campaign sequence type...',
         options: [
           '3-Part Welcome Sequence',
@@ -230,6 +236,7 @@ export const INITIAL_TOOLS: ToolDefinition[] = [
         key: 'keyAnnouncement',
         label: 'Core Announcement or Value Offering',
         type: 'textarea',
+        required: true,
         placeholder: 'What are you announcing or sharing in this email sequence?',
       },
     ],
@@ -247,6 +254,7 @@ export const INITIAL_TOOLS: ToolDefinition[] = [
         key: 'pageType',
         label: 'Page Copy to Generate',
         type: 'select',
+        required: true,
         placeholder: 'Select page copy type...',
         options: ['Homepage Hero & Value Pillars', 'About Us & Founder Story', 'Services / Programs Breakdown'],
       },
@@ -254,6 +262,7 @@ export const INITIAL_TOOLS: ToolDefinition[] = [
         key: 'primaryConversionGoal',
         label: 'Primary Button / Conversion Goal',
         type: 'text',
+        required: true,
         placeholder: 'e.g., "Schedule Discovery Call", "Apply for Fellowship", "Start Free Trial"',
       },
     ],
@@ -272,12 +281,14 @@ export const INITIAL_TOOLS: ToolDefinition[] = [
         key: 'campaignName',
         label: 'Campaign or Grant Initiative Name',
         type: 'text',
+        required: true,
         placeholder: 'e.g., 2026 Clean Waters Initiative, Annual Winter Gala Appeal',
       },
       {
         key: 'fundingTarget',
         label: 'Target Funding Amount & Use of Funds',
         type: 'text',
+        required: true,
         placeholder: 'e.g., $15,000 to equip 3 community science labs with water testing kits',
       },
       {
@@ -302,12 +313,14 @@ export const INITIAL_TOOLS: ToolDefinition[] = [
         key: 'tractionMilestones',
         label: 'Key Milestones & Traction to Highlight',
         type: 'textarea',
+        required: true,
         placeholder: 'e.g., 500 waitlist users, $12k ARR, 3 LOIs from mid-market retailers, MVP live in testing',
       },
       {
         key: 'theAsk',
         label: 'The Capital Ask or Launch Goal',
         type: 'text',
+        required: true,
         placeholder: 'e.g., Raising $750k Seed Round to expand engineering, launching publicly on Product Hunt',
       },
     ],
@@ -325,12 +338,14 @@ export const INITIAL_TOOLS: ToolDefinition[] = [
         key: 'primarySearchTopic',
         label: 'Core Search Topic or Service Category',
         type: 'text',
+        required: true,
         placeholder: 'e.g., Nonprofit donor management, supply chain anomaly detection, sustainable packaging',
       },
       {
         key: 'geographicFocus',
         label: 'Geographic Scope',
         type: 'select',
+        required: true,
         placeholder: 'Select geographic scope...',
         options: ['Global / Nationwide (Digital)', 'Regional / State-Level', 'Local Community Specific'],
       },
@@ -699,14 +714,24 @@ class DataService {
     this.clearCache();
   }
 
-  public incrementUsage(userId: string, serverOrgUsage?: number, serverMemberUsage?: number): number {
-    // Authoritative increment happens inside /api/gemini/generate Admin SDK transaction.
+  public syncUsage(
+    userId: string,
+    serverOrgUsage?: number,
+    serverMemberUsage?: number,
+    isSuccessfulGeneration = false
+  ): number {
+    // Authoritative increment/refund happens inside /api/gemini/generate Admin SDK transactions.
     // Only update local in-memory cache here to keep UI responsive without violating Firestore rules.
     const user = this.cachedUsers.get(userId);
     const nextMemberCount =
-      typeof serverMemberUsage === 'number' ? serverMemberUsage : (user?.generationsUsedThisMonth || 0) + 1;
+      typeof serverMemberUsage === 'number'
+        ? serverMemberUsage
+        : isSuccessfulGeneration
+          ? (user?.generationsUsedThisMonth || 0) + 1
+          : user?.generationsUsedThisMonth || 0;
     if (user) {
-      const nextTotal = (user.totalGenerations ?? user.generationsUsedThisMonth ?? 0) + 1;
+      const baseTotal = user.totalGenerations ?? user.generationsUsedThisMonth ?? 0;
+      const nextTotal = isSuccessfulGeneration ? baseTotal + 1 : baseTotal;
       this.cachedUsers.set(userId, {
         ...user,
         generationsUsedThisMonth: nextMemberCount,
@@ -718,7 +743,9 @@ class DataService {
       const nextOrgCount =
         typeof serverOrgUsage === 'number'
           ? serverOrgUsage
-          : (this.cachedOrganization.generationsUsedThisMonth || 0) + 1;
+          : isSuccessfulGeneration
+            ? (this.cachedOrganization.generationsUsedThisMonth || 0) + 1
+            : this.cachedOrganization.generationsUsedThisMonth || 0;
       this.cachedOrganization = {
         ...this.cachedOrganization,
         generationsUsedThisMonth: nextOrgCount,
@@ -727,6 +754,10 @@ class DataService {
     }
 
     return typeof serverOrgUsage === 'number' ? serverOrgUsage : nextMemberCount;
+  }
+
+  public incrementUsage(userId: string, serverOrgUsage?: number, serverMemberUsage?: number): number {
+    return this.syncUsage(userId, serverOrgUsage, serverMemberUsage, true);
   }
 
   public async adminUserActionServer(
@@ -1777,8 +1808,20 @@ class DataService {
   /* =========================================================================
    * PLANS & TOOLS & SETTINGS (Client Configuration)
    * ========================================================================= */
+  public getEnabledToolCount(): number {
+    return INITIAL_TOOLS.filter((t) => t.enabledGlobally !== false).length;
+  }
+
   public getPlans(): Plan[] {
-    return INITIAL_PLANS.map((p) => ({ ...p, features: [...p.features] }));
+    const enabledToolCount = this.getEnabledToolCount();
+    return INITIAL_PLANS.map((p) => ({
+      ...p,
+      features: p.features.map((f) =>
+        /^All \d+ (core marketing & strategy tools|marketing tools)$/i.test(f)
+          ? `All ${enabledToolCount} marketing tools`
+          : f
+      ),
+    }));
   }
 
   public applyPlanOverrides(

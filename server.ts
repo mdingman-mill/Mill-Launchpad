@@ -350,6 +350,130 @@ const VALID_TOOL_IDS = new Set([
   'keywords-content',
 ]);
 
+const REQUIRED_TOOL_FIELDS: Record<string, string[]> = {
+  'brand-foundations': ['primaryMissionFocus'],
+  'messaging-builder': ['focusArea'],
+  '90-day-plan': ['primaryQuarterGoal', 'weeklyHoursDedicated'],
+  'social-generator': ['contentTopic'],
+  'email-writer': ['emailType', 'keyAnnouncement'],
+  'website-copy': ['pageType', 'primaryConversionGoal'],
+  'donor-appeal': ['campaignName', 'fundingTarget'],
+  'pitch-launch': ['tractionMilestones', 'theAsk'],
+  'keywords-content': ['primarySearchTopic', 'geographicFocus'],
+};
+
+interface UsageSummaryPayload {
+  orgGenerationsUsedThisMonth: number;
+  memberGenerationsUsedThisMonth: number;
+  planLimit: number;
+  unlimitedGenerations: boolean;
+  billingResetDate: string;
+}
+
+function formatResetDateForMessage(isoDate?: string): string {
+  if (isoDate && /^\d{4}-\d{2}-\d{2}$/.test(isoDate)) {
+    const [y, m, d] = isoDate.split('-').map(Number);
+    const utcDate = new Date(Date.UTC(y, m - 1, d));
+    if (!Number.isNaN(utcDate.getTime())) {
+      return new Intl.DateTimeFormat('en-US', {
+        month: 'long',
+        day: 'numeric',
+        year: 'numeric',
+        timeZone: 'UTC',
+      }).format(utcDate);
+    }
+  }
+  return isoDate || getNextMonthFirstDay();
+}
+
+function attachUsageFields(usage: UsageSummaryPayload): Record<string, any> {
+  return {
+    usage,
+    orgGenerationsUsedThisMonth: usage.orgGenerationsUsedThisMonth,
+    memberGenerationsUsedThisMonth: usage.memberGenerationsUsedThisMonth,
+    planLimit: usage.planLimit,
+    unlimitedGenerations: usage.unlimitedGenerations,
+    billingResetDate: usage.billingResetDate,
+  };
+}
+
+async function getOrgUsageSummary(
+  userId: string,
+  verifiedUser?: { uid: string; email?: string; emailVerified?: boolean } | null
+): Promise<UsageSummaryPayload> {
+  const defaultReset = getNextMonthFirstDay();
+  const fallback: UsageSummaryPayload = {
+    orgGenerationsUsedThisMonth: 0,
+    memberGenerationsUsedThisMonth: 0,
+    planLimit: PLAN_LIMITS.free,
+    unlimitedGenerations: isVerifiedTokenSuperAdmin(verifiedUser),
+    billingResetDate: defaultReset,
+  };
+
+  try {
+    const userRef = adminDb.collection('users').doc(userId);
+    const callerAdminRef = adminDb.collection('admins').doc(userId);
+    const [userSnap, callerAdminSnap] = await Promise.all([userRef.get(), callerAdminRef.get()]);
+    const userData: any = userSnap.exists ? userSnap.data() || {} : {};
+    const orgId = isValidFirestoreId(userData.organizationId) ? userData.organizationId : `org_${userId}`;
+
+    const [orgSnap, plansSnap] = await Promise.all([
+      adminDb.collection('organizations').doc(orgId).get(),
+      adminDb.collection('settings').doc('plans').get(),
+    ]);
+    const rawOrgData: any = orgSnap.exists ? orgSnap.data() || {} : {};
+    const orgMembers: string[] = Array.isArray(rawOrgData.memberIds) ? rawOrgData.memberIds : [];
+    const isMemberOfOrg = orgSnap.exists && (rawOrgData.ownerId === userId || orgMembers.includes(userId));
+    if (orgSnap.exists && !isMemberOfOrg) {
+      return fallback;
+    }
+    const orgData: any = rawOrgData;
+
+    const callerIsSuperAdmin = isVerifiedTokenSuperAdmin(verifiedUser) || callerAdminSnap.exists;
+    let ownerIsSuperAdmin = false;
+    const orgOwnerId = orgData?.ownerId;
+    if (!callerIsSuperAdmin && isValidFirestoreId(orgOwnerId) && orgOwnerId !== userId) {
+      const ownerAdminSnap = await adminDb.collection('admins').doc(orgOwnerId).get();
+      ownerIsSuperAdmin = ownerAdminSnap.exists;
+    }
+
+    const planId = orgData?.planId || userData.planId || 'free';
+    const storedPlanLimit = plansSnap.exists ? Number(plansSnap.data()?.plans?.[planId]?.generationLimit) : NaN;
+    const baseLimit =
+      Number.isInteger(storedPlanLimit) && storedPlanLimit >= 1
+        ? storedPlanLimit
+        : getDefaultGenerationLimit(planId);
+    const bonus = Number(orgData?.bonusGenerations ?? userData.bonusGenerations ?? 0);
+    const planLimit = baseLimit + bonus;
+
+    const todayStr = new Date().toISOString().split('T')[0];
+    let orgUsed = Number(orgData.generationsUsedThisMonth || 0);
+    let orgResetDate = orgData?.billingResetDate || userData.billingResetDate || defaultReset;
+    const orgCycleReset = Boolean(orgResetDate && todayStr >= orgResetDate);
+    if (orgCycleReset) {
+      orgUsed = 0;
+      orgResetDate = defaultReset;
+    }
+
+    let memberUsed = Number(userData.generationsUsedThisMonth || 0);
+    const memberResetDate = userData.billingResetDate || orgResetDate;
+    if (orgCycleReset || (memberResetDate && todayStr >= memberResetDate)) {
+      memberUsed = 0;
+    }
+
+    return {
+      orgGenerationsUsedThisMonth: orgUsed,
+      memberGenerationsUsedThisMonth: memberUsed,
+      planLimit,
+      unlimitedGenerations: callerIsSuperAdmin || ownerIsSuperAdmin,
+      billingResetDate: orgResetDate,
+    };
+  } catch (err: any) {
+    console.warn('[Org Usage Summary Warning]:', err?.message || err);
+    return fallback;
+  }
+}
+
 export const DEFAULT_PLAN_CONFIGS: Record<
   'free' | 'pro' | 'team' | 'complimentary',
   { price: number; priceNonprofit: number; generationLimit: number }
@@ -3839,6 +3963,13 @@ export interface GeminiGenerateResult {
   stream?: ReadableStream<Uint8Array>;
 }
 
+const GENERATION_ERROR_MESSAGES = {
+  timeout: 'This took too long and was stopped. No credit was used. Please try again.',
+  busy: 'The writing service is busy right now. No credit was used. Please try again in a minute.',
+  missingInputs: 'Please fill in the required fields.',
+  genericNoCredit: 'Something went wrong. No credit was used. Please try again.',
+} as const;
+
 export async function handleGeminiGenerate(
   authHeader: string | null | undefined,
   body: any
@@ -3849,7 +3980,7 @@ export async function handleGeminiGenerate(
   // 1. Verify Firebase ID Token
   try {
     verifiedUser = await verifyFirebaseTokenFromHeader(authHeader);
-  } catch (err: any) {
+  } catch {
     return {
       errorStatus: 401,
       errorData: { error: 'Unauthorized: A valid Firebase ID token is required to generate marketing assets.' },
@@ -3860,31 +3991,77 @@ export async function handleGeminiGenerate(
   const { toolId, toolName, organizationProfile, userInputs } = body || {};
 
   if (!toolId || typeof toolId !== 'string' || !VALID_TOOL_IDS.has(toolId)) {
+    const usage = await getOrgUsageSummary(userId, verifiedUser);
     return {
       errorStatus: 400,
-      errorData: { error: 'Invalid or unsupported marketing tool identifier.' },
-    };
-  }
-
-  // 2. Per-user Rate Limiting (10 generations per minute)
-  const now = Date.now();
-  const userTimestamps = (rateLimitMap.get(userId) || []).filter((t) => now - t < RATE_LIMIT_WINDOW_MS);
-  if (userTimestamps.length >= MAX_GENERATIONS_PER_MINUTE) {
-    return {
-      errorStatus: 429,
       errorData: {
-        error: 'Rate limit exceeded: You can make at most 10 generations per minute. Please wait a moment.',
+        error: 'Invalid or unsupported marketing tool identifier.',
+        ...attachUsageFields(usage),
       },
     };
   }
 
-  // 3. Check and increment pooled organization usage + per-member usage in a Firestore transaction
+  // 2. Validate required tool inputs before rate limiting or quota reservation (no charge)
+  const requiredFields = REQUIRED_TOOL_FIELDS[toolId] || [];
+  const rawInputsObj = userInputs && typeof userInputs === 'object' ? userInputs : {};
+  const missingFields = requiredFields.filter((fieldKey) => {
+    const rawVal = (rawInputsObj as Record<string, unknown>)[fieldKey];
+    return typeof rawVal !== 'string' ? !String(rawVal ?? '').trim() : !rawVal.trim();
+  });
+  if (missingFields.length > 0) {
+    const usage = await getOrgUsageSummary(userId, verifiedUser);
+    return {
+      errorStatus: 400,
+      errorData: {
+        error: GENERATION_ERROR_MESSAGES.missingInputs,
+        missingFields,
+        ...attachUsageFields(usage),
+      },
+    };
+  }
+
+  // 3. Per-user Rate Limiting (10 generations per minute)
+  const now = Date.now();
+  const userTimestamps = (rateLimitMap.get(userId) || []).filter((t) => now - t < RATE_LIMIT_WINDOW_MS);
+  if (userTimestamps.length >= MAX_GENERATIONS_PER_MINUTE) {
+    const usage = await getOrgUsageSummary(userId, verifiedUser);
+    return {
+      errorStatus: 429,
+      errorData: {
+        error: GENERATION_ERROR_MESSAGES.busy,
+        ...attachUsageFields(usage),
+      },
+    };
+  }
+
+  const currentKey = process.env.GEMINI_API_KEY || apiKey;
+  if (!currentKey) {
+    console.error('[Gemini Request] GEMINI_API_KEY is not configured on the server.');
+    const usage = await getOrgUsageSummary(userId, verifiedUser);
+    return {
+      errorStatus: 502,
+      errorData: {
+        error: GENERATION_ERROR_MESSAGES.genericNoCredit,
+        ...attachUsageFields(usage),
+      },
+    };
+  }
+
+  // 4. Reserve 1 generation credit atomically in a Firestore transaction (prevents concurrent overuse)
   //    (load agencySettings concurrently to minimize pre-stream latency on serverless)
   const userRef = adminDb.collection('users').doc(userId);
-  let orgGenerationsUsedThisMonth = 0;
-  let memberGenerationsUsedThisMonth = 0;
   let resolvedOrgId = `org_${userId}`;
   let resolvedUserName = verifiedUser.name || verifiedUser.email?.split('@')[0] || 'Member';
+  let currentUsage: UsageSummaryPayload = {
+    orgGenerationsUsedThisMonth: 0,
+    memberGenerationsUsedThisMonth: 0,
+    planLimit: PLAN_LIMITS.free,
+    unlimitedGenerations: isVerifiedTokenSuperAdmin(verifiedUser),
+    billingResetDate: getNextMonthFirstDay(),
+  };
+  let creditReserved = false;
+  let creditRefunded = false;
+  let blockedUsageFor403: UsageSummaryPayload | null = null;
   const agencySettingsPromise = getAgencySettings().catch(() => null);
 
   try {
@@ -3949,17 +4126,24 @@ export async function handleGeminiGenerate(
         orgResetDate = nextResetDefault;
       }
 
-      if (!isUnlimitedQuota && orgUsed >= planLimit) {
-        throw new HttpError(
-          403,
-          `Monthly organization generation quota reached (${orgUsed}/${planLimit} used). Upgrade to continue generating.`
-        );
-      }
-
       let memberUsed = Number(userData.generationsUsedThisMonth || 0);
       const memberResetDate = userData.billingResetDate || orgResetDate;
       if (orgCycleReset || (memberResetDate && todayStr >= memberResetDate)) {
         memberUsed = 0;
+      }
+
+      if (!isUnlimitedQuota && orgUsed >= planLimit) {
+        blockedUsageFor403 = {
+          orgGenerationsUsedThisMonth: orgUsed,
+          memberGenerationsUsedThisMonth: memberUsed,
+          planLimit,
+          unlimitedGenerations: isUnlimitedQuota,
+          billingResetDate: orgResetDate,
+        };
+        throw new HttpError(
+          403,
+          `Your team has used all ${planLimit} generations this month. Your limit resets on ${formatResetDateForMessage(orgResetDate)}.`
+        );
       }
 
       const newOrgUsage = orgUsed + 1;
@@ -3995,27 +4179,96 @@ export async function handleGeminiGenerate(
         userData.name || verifiedUser?.name || userData.email?.split('@')[0] || verifiedUser?.email?.split('@')[0] || 'Member',
         150
       );
-      orgGenerationsUsedThisMonth = newOrgUsage;
-      memberGenerationsUsedThisMonth = newMemberUsage;
+      currentUsage = {
+        orgGenerationsUsedThisMonth: newOrgUsage,
+        memberGenerationsUsedThisMonth: newMemberUsage,
+        planLimit,
+        unlimitedGenerations: isUnlimitedQuota,
+        billingResetDate: orgResetDate,
+      };
+      creditReserved = true;
     });
   } catch (txErr: any) {
-    if (txErr.status === 403 || txErr.message?.includes('generation quota reached')) {
+    if (txErr.status === 403 || txErr.message?.includes('used all')) {
       console.warn(`[Access/Quota Blocked] User ${userId}: ${txErr.message}`);
+      const usage = blockedUsageFor403 || (await getOrgUsageSummary(userId, verifiedUser));
       return {
         errorStatus: 403,
-        errorData: { error: txErr.message },
+        errorData: {
+          error: txErr.message,
+          ...attachUsageFields(usage),
+        },
       };
     }
-    console.error(`[Usage Transaction Error]: ${txErr.message}`);
+    console.error(`[Usage Transaction Error]: ${txErr?.stack || txErr?.message || txErr}`);
+    const usage = await getOrgUsageSummary(userId, verifiedUser);
     return {
       errorStatus: 503,
-      errorData: { error: 'Usage transaction failed. Please try again later.' },
+      errorData: {
+        error: GENERATION_ERROR_MESSAGES.busy,
+        ...attachUsageFields(usage),
+      },
     };
   }
 
   // Record generation timestamp for rate limit sliding window
   userTimestamps.push(now);
   rateLimitMap.set(userId, userTimestamps);
+
+  const refundGenerationReservation = async (reason: string): Promise<UsageSummaryPayload> => {
+    if (!creditReserved || creditRefunded) {
+      return currentUsage;
+    }
+    creditRefunded = true;
+    const orgRef = adminDb.collection('organizations').doc(resolvedOrgId);
+    try {
+      await adminDb.runTransaction(async (tx) => {
+        const [orgSnap, userSnap] = await Promise.all([tx.get(orgRef), tx.get(userRef)]);
+        const refundNowIso = new Date().toISOString();
+
+        const currentOrgVal = orgSnap.exists ? Number(orgSnap.data()?.generationsUsedThisMonth || 0) : currentUsage.orgGenerationsUsedThisMonth;
+        const nextOrgVal = Math.max(0, currentOrgVal - 1);
+
+        const currentMemberVal = userSnap.exists ? Number(userSnap.data()?.generationsUsedThisMonth || 0) : currentUsage.memberGenerationsUsedThisMonth;
+        const nextMemberVal = Math.max(0, currentMemberVal - 1);
+
+        if (orgSnap.exists) {
+          tx.update(orgRef, {
+            generationsUsedThisMonth: nextOrgVal,
+            updatedAt: refundNowIso,
+          });
+        }
+
+        if (userSnap.exists) {
+          const userData = userSnap.data()!;
+          const userPatch: Record<string, any> = {
+            generationsUsedThisMonth: nextMemberVal,
+            updatedAt: refundNowIso,
+          };
+          if (typeof userData.totalGenerations === 'number') {
+            userPatch.totalGenerations = Math.max(0, userData.totalGenerations - 1);
+          }
+          tx.set(userRef, userPatch, { merge: true });
+        }
+
+        currentUsage = {
+          ...currentUsage,
+          orgGenerationsUsedThisMonth: nextOrgVal,
+          memberGenerationsUsedThisMonth: nextMemberVal,
+        };
+      });
+
+      console.log(
+        `[Quota Refund] Refunded 1 credit for org ${resolvedOrgId} (usage=${currentUsage.orgGenerationsUsedThisMonth}/${currentUsage.planLimit}) and user ${userId} (memberUsage=${currentUsage.memberGenerationsUsedThisMonth}). Reason: ${reason}`
+      );
+    } catch (refundErr: any) {
+      console.error(
+        `[Quota Refund Error] Failed to refund credit for org ${resolvedOrgId}, user ${userId} (reason: ${reason}):`,
+        refundErr?.stack || refundErr?.message || refundErr
+      );
+    }
+    return currentUsage;
+  };
 
   const safeToolName = truncateString(toolName || toolId, 120);
   console.log(`[Gemini Request] Started generation for "${safeToolName}" (${toolId}) by user ${userId} at ${new Date().toISOString()}`);
@@ -4155,25 +4408,6 @@ ${guide}
 
 Write the complete deliverable now in full, ready to be reviewed by the marketing team.`;
 
-  const currentKey = process.env.GEMINI_API_KEY || apiKey;
-  const encoder = new TextEncoder();
-
-  if (!currentKey) {
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(
-          encoder.encode(
-            `data: ${JSON.stringify({
-              error: 'GEMINI_API_KEY is not configured on the server. Please check your environment configuration.',
-            })}\n\n`
-          )
-        );
-        controller.close();
-      },
-    });
-    return { stream };
-  }
-
   const genAI = new GoogleGenAI({
     apiKey: currentKey,
     httpOptions: {
@@ -4191,20 +4425,80 @@ Write the complete deliverable now in full, ready to be reviewed by the marketin
   const CALL_TIMEOUT_MS = isServerlessEnv ? 22000 : 30000;
   const FIRST_CHUNK_TIMEOUT_MS = isServerlessEnv ? 5500 : 12000;
 
-  const isRetryableModelError = (err: any): boolean => {
+  const raceWithDeadline = async <T>(
+    promise: Promise<T>,
+    deadlineMs: number,
+    timeoutName: 'TimeoutError' | 'FirstChunkTimeoutError',
+    timeoutMessage: string
+  ): Promise<T> => {
+    const remaining = deadlineMs - Date.now();
+    if (remaining <= 0) {
+      const err = new Error(timeoutMessage);
+      err.name = timeoutName;
+      throw err;
+    }
+    let timerId: NodeJS.Timeout | null = null;
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timerId = setTimeout(() => {
+        const err = new Error(timeoutMessage);
+        err.name = timeoutName;
+        reject(err);
+      }, remaining);
+    });
+    promise.catch(() => {});
+    try {
+      return await Promise.race([promise, timeoutPromise]);
+    } finally {
+      if (timerId) clearTimeout(timerId);
+    }
+  };
+
+  const isTimeoutFailure = (err: any): boolean => {
     if (!err) return false;
-    if (err.name === 'FirstChunkTimeoutError') {
-      return true;
+    if (err.name === 'TimeoutError' || err.name === 'FirstChunkTimeoutError') return true;
+    const status = err.status || err.statusCode || err.code;
+    if (status === 504) return true;
+    const msg = (err.message || String(err)).toLowerCase();
+    return msg.includes('timeout') || msg.includes('timed out') || msg.includes('deadline_exceeded') || msg.includes('504');
+  };
+
+  const isUnavailableOrRateLimitFailure = (err: any): boolean => {
+    if (!err) return false;
+    const status = err.status || err.statusCode || err.code;
+    if (status === 429 || status === 503) return true;
+    const msg = (err.message || String(err)).toLowerCase();
+    return (
+      msg.includes('429') ||
+      msg.includes('503') ||
+      msg.includes('resource_exhausted') ||
+      msg.includes('rate limit') ||
+      msg.includes('unavailable') ||
+      msg.includes('high demand') ||
+      msg.includes('overloaded')
+    );
+  };
+
+  const classifyGeminiError = (err: any): { status: 504 | 503 | 502; message: string } => {
+    if (isTimeoutFailure(err)) {
+      return { status: 504, message: GENERATION_ERROR_MESSAGES.timeout };
     }
-    if (err.name === 'TimeoutError' || err.message === 'Generation took too long, please try again') {
-      return false;
+    if (isUnavailableOrRateLimitFailure(err)) {
+      return { status: 503, message: GENERATION_ERROR_MESSAGES.busy };
     }
+    return { status: 502, message: GENERATION_ERROR_MESSAGES.genericNoCredit };
+  };
+
+  const isRetryablePreStreamError = (err: any): boolean => {
+    if (!err) return false;
+    if (err.name === 'FirstChunkTimeoutError') return true;
+    if (err.name === 'TimeoutError') return false;
     const status = err.status || err.statusCode || err.code;
     if (status === 404 || status === 429 || (typeof status === 'number' && status >= 500 && status < 600)) {
       return true;
     }
     const msg = (err.message || String(err)).toLowerCase();
     return (
+      msg.includes('empty output') ||
       msg.includes('404') ||
       msg.includes('not_found') ||
       msg.includes('429') ||
@@ -4220,6 +4514,137 @@ Write the complete deliverable now in full, ready to be reviewed by the marketin
     );
   };
 
+  type ActiveGeminiAttempt = {
+    model: string;
+    firstText: string;
+    iterator: AsyncIterator<any>;
+    callStartTime: number;
+    overallDeadline: number;
+  };
+
+  // 5. Wait for Gemini's first non-whitespace chunk BEFORE returning any streaming headers
+  let activeAttempt: ActiveGeminiAttempt | null = null;
+  let lastPreStreamError: any = null;
+
+  for (let idx = 0; idx < MODEL_ATTEMPTS.length; idx++) {
+    const { model: attemptModel, thinkingLevel } = MODEL_ATTEMPTS[idx];
+    const attemptNum = idx + 1;
+    const callStartTime = Date.now();
+    const overallDeadline = callStartTime + CALL_TIMEOUT_MS;
+    const hasNextAttempt = idx + 1 < MODEL_ATTEMPTS.length;
+    const firstChunkTimeoutMs = hasNextAttempt ? FIRST_CHUNK_TIMEOUT_MS : CALL_TIMEOUT_MS;
+    const firstChunkDeadline = callStartTime + firstChunkTimeoutMs;
+    const firstChunkTimeoutName: 'FirstChunkTimeoutError' | 'TimeoutError' = hasNextAttempt
+      ? 'FirstChunkTimeoutError'
+      : 'TimeoutError';
+
+    console.log(
+      `[Gemini Call] Starting call to ${attemptModel} (attempt ${attemptNum}/${MODEL_ATTEMPTS.length}, thinkingLevel: ${thinkingLevel}, timeout: ${CALL_TIMEOUT_MS}ms)...`
+    );
+
+    let iterator: AsyncIterator<any> | null = null;
+    try {
+      const responseStream = await raceWithDeadline(
+        genAI.models.generateContentStream({
+          model: attemptModel,
+          contents: userPrompt,
+          config: {
+            systemInstruction,
+            thinkingConfig: {
+              thinkingLevel,
+            },
+          },
+        }),
+        firstChunkDeadline,
+        firstChunkTimeoutName,
+        hasNextAttempt
+          ? 'Primary model first-chunk timeout; trying fallback model'
+          : 'Generation took too long, please try again'
+      );
+
+      iterator = responseStream[Symbol.asyncIterator]();
+      let preStreamText = '';
+      let endedWithoutText = false;
+
+      while (true) {
+        const next = await raceWithDeadline(
+          iterator.next(),
+          firstChunkDeadline,
+          firstChunkTimeoutName,
+          hasNextAttempt
+            ? 'Primary model first-chunk timeout; trying fallback model'
+            : 'Generation took too long, please try again'
+        );
+        if (next.done) {
+          endedWithoutText = true;
+          break;
+        }
+        const chunkText = next.value?.text;
+        if (chunkText) {
+          preStreamText += chunkText;
+          if (preStreamText.trim().length > 0) {
+            break;
+          }
+        }
+      }
+
+      if (endedWithoutText || !preStreamText.trim()) {
+        await iterator.return?.().catch(() => {});
+        iterator = null;
+        throw new Error('Gemini returned empty output before first chunk');
+      }
+
+      activeAttempt = {
+        model: attemptModel,
+        firstText: preStreamText,
+        iterator,
+        callStartTime,
+        overallDeadline,
+      };
+      break;
+    } catch (err: any) {
+      if (iterator) {
+        await iterator.return?.().catch(() => {});
+      }
+      const callDuration = Date.now() - callStartTime;
+      console.warn(
+        `[Gemini Call] Attempt ${attemptNum} (${attemptModel}) failed before first chunk after ${callDuration}ms:`,
+        err?.message || err
+      );
+      lastPreStreamError = err;
+
+      if (hasNextAttempt && isRetryablePreStreamError(err)) {
+        console.log(`[Gemini Call] Switching to fallback model (${MODEL_ATTEMPTS[idx + 1].model})...`);
+        if (!isServerlessEnv) {
+          await new Promise((r) => setTimeout(r, 250));
+        }
+        continue;
+      }
+      break;
+    }
+  }
+
+  if (!activeAttempt) {
+    const { status, message } = classifyGeminiError(lastPreStreamError);
+    const refundedUsage = await refundGenerationReservation(`pre_stream_failure_${status}`);
+    console.error(
+      `[Gemini Request] Failed before first chunk (HTTP ${status}) for "${safeToolName}":`,
+      lastPreStreamError?.stack || lastPreStreamError?.message || lastPreStreamError
+    );
+    return {
+      errorStatus: status,
+      errorData: {
+        error: message,
+        refunded: true,
+        ...attachUsageFields(refundedUsage),
+      },
+    };
+  }
+
+  // 6. First non-whitespace chunk arrived — now open SSE stream and consume remaining chunks
+  const encoder = new TextEncoder();
+  const streamAttempt = activeAttempt;
+
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       const sendEvent = (data: any) => {
@@ -4230,150 +4655,68 @@ Write the complete deliverable now in full, ready to be reviewed by the marketin
         }
       };
 
-      // Flush SSE headers and keepalive comment immediately for Netlify/CDN edge proxies
       try {
         controller.enqueue(encoder.encode(': connected\n\n'));
       } catch {
         // Ignore if closed
       }
 
+      let fullText = streamAttempt.firstText;
+      sendEvent({ chunk: streamAttempt.firstText });
+
       try {
-        let fullText = '';
-        let callSucceeded = false;
-        let lastError: any = null;
-        let activeModelUsed = MODEL_ATTEMPTS[0].model;
-
-        for (let idx = 0; idx < MODEL_ATTEMPTS.length; idx++) {
-          const { model: attemptModel, thinkingLevel } = MODEL_ATTEMPTS[idx];
-          const attemptNum = idx + 1;
-          const callStartTime = Date.now();
-          console.log(
-            `[Gemini Call] Starting call to ${attemptModel} (attempt ${attemptNum}/${MODEL_ATTEMPTS.length}, thinkingLevel: ${thinkingLevel}, timeout: ${CALL_TIMEOUT_MS}ms)...`
+        while (true) {
+          const next = await raceWithDeadline(
+            streamAttempt.iterator.next(),
+            streamAttempt.overallDeadline,
+            'TimeoutError',
+            'Generation took too long, please try again'
           );
-
-          let timerId: NodeJS.Timeout | null = null;
-          let firstChunkTimerId: NodeJS.Timeout | null = null;
-          let isTimedOut = false;
-          let receivedFirstChunk = false;
-
-          try {
-            const timeoutPromise = new Promise<never>((_, reject) => {
-              timerId = setTimeout(() => {
-                isTimedOut = true;
-                const err = new Error('Generation took too long, please try again');
-                err.name = 'TimeoutError';
-                reject(err);
-              }, CALL_TIMEOUT_MS);
-
-              if (attemptNum === 1 && MODEL_ATTEMPTS.length > 1) {
-                firstChunkTimerId = setTimeout(() => {
-                  if (!receivedFirstChunk) {
-                    isTimedOut = true;
-                    const err = new Error('Primary model first-chunk timeout; trying fallback model');
-                    err.name = 'FirstChunkTimeoutError';
-                    reject(err);
-                  }
-                }, FIRST_CHUNK_TIMEOUT_MS);
-              }
-            });
-
-            const executeStream = async (): Promise<string> => {
-              const responseStream = await genAI.models.generateContentStream({
-                model: attemptModel,
-                contents: userPrompt,
-                config: {
-                  systemInstruction,
-                  thinkingConfig: {
-                    thinkingLevel,
-                  },
-                },
-              });
-
-              let streamedText = '';
-              for await (const chunk of responseStream) {
-                if (isTimedOut) {
-                  const err = new Error('Generation took too long, please try again');
-                  err.name = 'TimeoutError';
-                  throw err;
-                }
-                const textChunk = chunk.text;
-                if (textChunk) {
-                  if (!receivedFirstChunk) {
-                    receivedFirstChunk = true;
-                    if (firstChunkTimerId) {
-                      clearTimeout(firstChunkTimerId);
-                      firstChunkTimerId = null;
-                    }
-                  }
-                  streamedText += textChunk;
-                  sendEvent({ chunk: textChunk });
-                }
-              }
-              return streamedText;
-            };
-
-            const streamPromise = executeStream();
-            streamPromise.catch(() => {});
-            fullText = await Promise.race([streamPromise, timeoutPromise]);
-            if (timerId) clearTimeout(timerId);
-            if (firstChunkTimerId) clearTimeout(firstChunkTimerId);
-
-            const callDuration = Date.now() - callStartTime;
-            console.log(
-              `[Gemini Call] Attempt ${attemptNum} (${attemptModel}) finished in ${callDuration}ms (${(callDuration / 1000).toFixed(2)}s) with ${fullText.length} characters`
-            );
-            activeModelUsed = attemptModel;
-            callSucceeded = true;
-            break;
-          } catch (err: any) {
-            if (timerId) clearTimeout(timerId);
-            if (firstChunkTimerId) clearTimeout(firstChunkTimerId);
-            const callDuration = Date.now() - callStartTime;
-            console.warn(`[Gemini Call] Attempt ${attemptNum} (${attemptModel}) failed after ${callDuration}ms:`, err?.message || err);
-            lastError = err;
-
-            const hasNextAttempt = idx + 1 < MODEL_ATTEMPTS.length;
-            if (hasNextAttempt && isRetryableModelError(err)) {
-              console.log(`[Gemini Call] Switching to fallback model (${MODEL_ATTEMPTS[idx + 1].model})...`);
-              if (receivedFirstChunk) {
-                sendEvent({ reset: true });
-              }
-              if (!isServerlessEnv) {
-                await new Promise((r) => setTimeout(r, 300));
-              }
-              fullText = '';
-              continue;
-            }
-            break;
+          if (next.done) break;
+          const textChunk = next.value?.text;
+          if (textChunk) {
+            fullText += textChunk;
+            sendEvent({ chunk: textChunk });
           }
         }
 
+        const callDuration = Date.now() - streamAttempt.callStartTime;
         const totalRequestTime = Date.now() - requestStartTime;
-        console.log(`[Gemini Request] Total request time for "${toolName}": ${totalRequestTime}ms (${(totalRequestTime / 1000).toFixed(2)}s)`);
 
-        if (callSucceeded && fullText && fullText.trim().length > 0) {
-          const historyCreatedAt = new Date().toISOString();
-          const historyId = `hist_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-          const historyCol = adminDb.collection('organizations').doc(resolvedOrgId).collection('history');
+        if (!fullText || !fullText.trim()) {
+          throw new Error('Gemini returned empty output');
+        }
 
-          const saveHistoryTask = historyCol
-            .doc(historyId)
-            .set({
-              id: historyId,
-              orgId: resolvedOrgId,
-              userId,
-              userName: resolvedUserName,
-              toolId,
-              toolName: safeToolName,
-              inputs: sanitizedUserInputs,
-              output: fullText,
-              model: activeModelUsed,
-              durationMs: totalRequestTime,
-              createdAt: historyCreatedAt,
-            })
-            .then(async () => {
-              // Enforce 12-month history retention periodically without adding query latency to every call
-              if (Math.random() < 0.1) {
+        console.log(
+          `[Gemini Call] (${streamAttempt.model}) finished in ${callDuration}ms (${(callDuration / 1000).toFixed(2)}s) with ${fullText.length} characters`
+        );
+        console.log(
+          `[Gemini Request] Total request time for "${safeToolName}": ${totalRequestTime}ms (${(totalRequestTime / 1000).toFixed(2)}s)`
+        );
+
+        const historyCreatedAt = new Date().toISOString();
+        const historyId = `hist_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+        const historyCol = adminDb.collection('organizations').doc(resolvedOrgId).collection('history');
+
+        const saveHistoryTask = historyCol
+          .doc(historyId)
+          .set({
+            id: historyId,
+            orgId: resolvedOrgId,
+            userId,
+            userName: resolvedUserName,
+            toolId,
+            toolName: safeToolName,
+            inputs: sanitizedUserInputs,
+            output: fullText,
+            model: streamAttempt.model,
+            durationMs: totalRequestTime,
+            createdAt: historyCreatedAt,
+          })
+          .then(async () => {
+            // Enforce 12-month history retention periodically without adding query latency to every call
+            if (Math.random() < 0.1) {
+              try {
                 const cutoffDate = new Date();
                 cutoffDate.setFullYear(cutoffDate.getFullYear() - 1);
                 const cutoffIso = cutoffDate.toISOString();
@@ -4383,53 +4726,59 @@ Write the complete deliverable now in full, ready to be reviewed by the marketin
                   expiredSnap.docs.forEach((d) => deleteBatch.delete(d.ref));
                   await deleteBatch.commit();
                 }
+              } catch (pruneErr: any) {
+                console.warn(
+                  `[Generation History Prune Warning] Failed to prune expired history for org ${resolvedOrgId}:`,
+                  pruneErr?.message || pruneErr
+                );
               }
-            })
-            .catch((historyErr: any) => {
-              console.warn(`[Generation History Warning] Failed to save or prune history for org ${resolvedOrgId}:`, historyErr?.message);
-            });
-
-          const auditTask = logServerAudit(
-            'TOOL_GENERATION',
-            `Generated output with ${safeToolName}`,
-            { uid: userId, email: verifiedUser?.email, name: resolvedUserName },
-            userId
-          );
-
-          await Promise.all([saveHistoryTask, auditTask]);
-
-          sendEvent({
-            done: true,
-            modelUsed: activeModelUsed,
-            text: fullText,
-            historyId,
-            orgGenerationsUsedThisMonth,
-            memberGenerationsUsedThisMonth,
+            }
+          })
+          .catch((historyErr: any) => {
+            console.error(
+              `[Generation History Error] Failed to save history record ${historyId} for org ${resolvedOrgId}:`,
+              historyErr?.stack || historyErr?.message || historyErr
+            );
           });
-        } else {
-          const isTimeout =
-            lastError?.name === 'TimeoutError' ||
-            lastError?.message === 'Generation took too long, please try again';
-          const errorMessage = isTimeout
-            ? 'Generation took too long, please try again'
-            : GENERIC_SERVER_ERROR_MESSAGE;
 
-          console.error('[Gemini Request] Generation failed:', lastError?.stack || lastError?.message || lastError);
-          sendEvent({ error: errorMessage });
-        }
-      } catch (error: any) {
+        const auditTask = logServerAudit(
+          'TOOL_GENERATION',
+          `Generated output with ${safeToolName}`,
+          { uid: userId, email: verifiedUser?.email, name: resolvedUserName },
+          userId
+        );
+
+        await Promise.all([saveHistoryTask, auditTask]);
+
+        sendEvent({
+          done: true,
+          modelUsed: streamAttempt.model,
+          text: fullText,
+          historyId,
+          ...attachUsageFields(currentUsage),
+        });
+      } catch (midErr: any) {
+        await streamAttempt.iterator.return?.().catch(() => {});
         const totalRequestTime = Date.now() - requestStartTime;
-        console.error(`[Gemini Request] Unexpected error after ${totalRequestTime}ms:`, error);
-        const errorMessage =
-          error?.name === 'TimeoutError' || error?.message === 'Generation took too long, please try again'
-            ? 'Generation took too long, please try again'
-            : GENERIC_SERVER_ERROR_MESSAGE;
-        sendEvent({ error: errorMessage });
+        console.error(
+          `[Gemini Mid-Stream Error] Generation failed mid-stream for "${safeToolName}" after ${totalRequestTime}ms:`,
+          midErr?.stack || midErr?.message || midErr
+        );
+        const { message: midStreamErrorMessage } = classifyGeminiError(midErr);
+        const refundedUsage = await refundGenerationReservation('mid_stream_failure');
+        sendEvent({
+          error: midStreamErrorMessage,
+          refunded: true,
+          ...attachUsageFields(refundedUsage),
+        });
       } finally {
         try {
           controller.close();
         } catch {}
       }
+    },
+    cancel() {
+      streamAttempt.iterator.return?.().catch(() => {});
     },
   });
 
@@ -5006,31 +5355,40 @@ if (process.env.SERVERLESS !== 'true') {
 
   // Marketing Tool Generation Endpoint
   app.post('/api/gemini/generate', async (req, res) => {
-    const result = await handleGeminiGenerate(req.headers.authorization, req.body);
-    if (result.errorStatus) {
-      return res.status(result.errorStatus).json(result.errorData);
-    }
-
-    res.setHeader('Content-Type', 'text/event-stream');
-    res.setHeader('Cache-Control', 'no-cache, no-transform');
-    res.setHeader('Connection', 'keep-alive');
-    res.flushHeaders?.();
-
-    const reader = result.stream!.getReader();
-    req.on('close', () => {
-      reader.cancel().catch(() => {});
-    });
-
     try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        res.write(value);
+      const result = await handleGeminiGenerate(req.headers.authorization, req.body);
+      if (result.errorStatus) {
+        return res.status(result.errorStatus).json(result.errorData);
+      }
+
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.flushHeaders?.();
+
+      const reader = result.stream!.getReader();
+      req.on('close', () => {
+        reader.cancel().catch(() => {});
+      });
+
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          res.write(value);
+        }
+      } catch (err: any) {
+        console.error('[Stream Pipe Error]:', err.message);
+      } finally {
+        res.end();
       }
     } catch (err: any) {
-      console.error('[Stream Pipe Error]:', err.message);
-    } finally {
-      res.end();
+      console.error('[Express Gemini Route Error]:', err?.stack || err?.message || err);
+      if (!res.headersSent) {
+        res.status(500).json({ error: GENERATION_ERROR_MESSAGES.genericNoCredit });
+      } else {
+        res.end();
+      }
     }
   });
 

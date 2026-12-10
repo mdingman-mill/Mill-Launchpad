@@ -567,8 +567,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
                         {copyTeamMenuItemId === item.id && (
                           <>
-                            <div
-                              className="fixed inset-0 z-30"
+                            <button
+                              type="button"
+                              aria-label="Close team menu"
+                              tabIndex={-1}
+                              className="fixed inset-0 z-30 w-full h-full bg-transparent border-0 p-0 cursor-default"
                               onClick={() => setCopyTeamMenuItemId(null)}
                             />
                             <div className="absolute right-0 bottom-full mb-1.5 w-56 bg-white rounded-xl shadow-xl border border-slate-200 z-40 p-1.5 text-xs">
@@ -673,6 +676,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               </div>
 
               <button
+                type="button"
+                aria-label="Close modal"
                 onClick={handleCloseModal}
                 className="p-1.5 rounded-full text-slate-400 hover:text-white hover:bg-slate-800 transition-colors shrink-0"
               >
@@ -773,8 +778,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
                         {modalCopyTeamOpen && (
                           <>
-                            <div
-                              className="fixed inset-0 z-30"
+                            <button
+                              type="button"
+                              aria-label="Close team menu"
+                              tabIndex={-1}
+                              className="fixed inset-0 z-30 w-full h-full bg-transparent border-0 p-0 cursor-default"
                               onClick={() => setModalCopyTeamOpen(false)}
                             />
                             <div className="absolute right-0 bottom-full mb-1.5 w-60 bg-white rounded-xl shadow-xl border border-slate-200 z-40 p-1.5 text-xs">

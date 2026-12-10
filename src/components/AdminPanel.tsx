@@ -1272,26 +1272,30 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   return (
                     <tr
                       key={u.id}
-                      className="hover:bg-blue-50/40 transition-colors group cursor-pointer"
-                      onClick={() => setSelectedUserDetail(u)}
+                      className="hover:bg-blue-50/40 transition-colors group"
                     >
                       <td className="py-3 px-4">
-                        <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedUserDetail(u)}
+                          aria-label={`Manage user ${u.name}`}
+                          className="flex items-center gap-3 text-left w-full cursor-pointer rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-2"
+                        >
                           <img
                             src={u.avatar}
                             alt={u.name}
                             className="w-8 h-8 rounded-full object-cover border border-slate-200 shrink-0"
                           />
-                          <div>
-                            <div className="font-bold text-slate-900 group-hover:text-blue-600 transition-colors">
+                          <span>
+                            <span className="block font-bold text-slate-900 group-hover:text-blue-600 transition-colors">
                               {u.name}
-                            </div>
-                            <div className="text-[11px] text-slate-500">
+                            </span>
+                            <span className="block text-[11px] text-slate-500">
                               {u.organizationProfile?.orgName || 'No org configured'}
-                            </div>
-                            <div className="text-[10px] text-slate-400 font-mono">{u.email}</div>
-                          </div>
-                        </div>
+                            </span>
+                            <span className="block text-[10px] text-slate-400 font-mono">{u.email}</span>
+                          </span>
+                        </button>
                       </td>
 
                       <td className="py-3 px-4 font-semibold text-slate-800">
@@ -1332,7 +1336,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         {new Date(u.lastLogin).toLocaleDateString()}
                       </td>
 
-                      <td className="py-3 px-4 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
                         <button
                           type="button"
                           onClick={() => setSelectedUserDetail(u)}

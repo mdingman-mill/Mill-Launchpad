@@ -202,6 +202,7 @@ export const Header: React.FC<HeaderProps> = ({
               <div ref={userMenuRef} className="relative">
                 <button
                   type="button"
+                  aria-label="Account menu"
                   aria-expanded={userDropdownOpen}
                   aria-haspopup="menu"
                   onClick={() => {
@@ -368,6 +369,7 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={() => onChangeView('tools')}
+            aria-label="Marketing Launchpad by Millennium Agency home"
             className="flex items-center gap-2.5 text-left group shrink-0 cursor-pointer"
           >
             <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-slate-900 to-slate-950 border border-slate-800 flex items-center justify-center text-white shadow-sm group-hover:scale-105 transition-transform">
@@ -391,6 +393,7 @@ export const Header: React.FC<HeaderProps> = ({
             <div ref={teamMenuRef} className="relative min-w-0">
               <button
                 type="button"
+                aria-label="Switch team"
                 aria-expanded={teamDropdownOpen}
                 aria-haspopup="menu"
                 onClick={() => {
@@ -540,6 +543,7 @@ export const Header: React.FC<HeaderProps> = ({
                       <form onSubmit={handleQuickCreateTeam} className="p-2 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
                         <input
                           type="text"
+                          aria-label="New team name"
                           autoFocus
                           maxLength={120}
                           value={newTeamName}
@@ -608,6 +612,7 @@ export const Header: React.FC<HeaderProps> = ({
           <nav aria-label="Main navigation" className="hidden md:flex items-center gap-1 xl:gap-1.5 text-xs font-bold shrink-0">
             <button
               type="button"
+              aria-label="Marketing Tools"
               onClick={() => onChangeView('tools')}
               className={`px-2.5 xl:px-3.5 py-2 rounded-xl transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
                 activeView === 'tools'
@@ -623,6 +628,7 @@ export const Header: React.FC<HeaderProps> = ({
 
             <button
               type="button"
+              aria-label="Library"
               onClick={() => onChangeView('library')}
               className={`px-2.5 xl:px-3.5 py-2 rounded-xl transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
                 activeView === 'library'
@@ -636,6 +642,7 @@ export const Header: React.FC<HeaderProps> = ({
 
             <button
               type="button"
+              aria-label="History"
               onClick={() => onChangeView('history')}
               className={`px-2.5 xl:px-3.5 py-2 rounded-xl transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
                 activeView === 'history'
@@ -649,6 +656,7 @@ export const Header: React.FC<HeaderProps> = ({
 
             <button
               type="button"
+              aria-label={inviteOnlyMode ? 'Account' : 'Account & Billing'}
               onClick={() => onChangeView('account')}
               className={`px-2.5 xl:px-3.5 py-2 rounded-xl transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
                 activeView === 'account'
@@ -667,6 +675,7 @@ export const Header: React.FC<HeaderProps> = ({
             {isAdminRole && (
               <button
                 type="button"
+                aria-label="Admin Portal"
                 onClick={() => onChangeView('admin')}
                 className={`px-2.5 xl:px-3.5 py-2 rounded-xl transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
                   activeView === 'admin'
@@ -719,6 +728,7 @@ export const Header: React.FC<HeaderProps> = ({
         >
           <button
             type="button"
+            aria-label="Marketing Tools"
             onClick={() => onChangeView('tools')}
             className={`px-2 py-1 rounded-lg ${activeView === 'tools' ? 'bg-white shadow-xs text-rose-600' : 'text-slate-600'}`}
           >
@@ -726,6 +736,7 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
           <button
             type="button"
+            aria-label="Library"
             onClick={() => onChangeView('library')}
             className={`px-2 py-1 rounded-lg ${activeView === 'library' ? 'bg-white shadow-xs text-blue-600' : 'text-slate-600'}`}
           >
@@ -733,6 +744,7 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
           <button
             type="button"
+            aria-label="History"
             onClick={() => onChangeView('history')}
             className={`px-2 py-1 rounded-lg ${activeView === 'history' ? 'bg-white shadow-xs text-indigo-600' : 'text-slate-600'}`}
           >
@@ -740,6 +752,7 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
           <button
             type="button"
+            aria-label={inviteOnlyMode ? 'Account' : 'Account & Billing'}
             onClick={() => onChangeView('account')}
             className={`px-2 py-1 rounded-lg ${activeView === 'account' ? 'bg-white shadow-xs text-emerald-600' : 'text-slate-600'}`}
           >
@@ -748,6 +761,7 @@ export const Header: React.FC<HeaderProps> = ({
           {isAdminRole && (
             <button
               type="button"
+              aria-label="Admin Portal"
               onClick={() => onChangeView('admin')}
               className={`px-2 py-1 rounded-lg ${activeView === 'admin' ? 'bg-white shadow-xs text-rose-600' : 'text-slate-600'}`}
             >

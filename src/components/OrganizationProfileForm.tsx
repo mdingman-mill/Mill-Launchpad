@@ -265,12 +265,14 @@ export const OrganizationProfileForm: React.FC<OrganizationProfileFormProps> = (
         {/* Org Name & Website */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
+            <label htmlFor="org-profile-name" className="block text-xs font-semibold text-slate-700 mb-1">
               Organization Name *
             </label>
             <input
+              id="org-profile-name"
               type="text"
               required
+              aria-required="true"
               value={orgName}
               onChange={(e) => setOrgName(e.target.value)}
               placeholder="e.g. GreenRoot Foundation or NexaFlow"
@@ -278,10 +280,11 @@ export const OrganizationProfileForm: React.FC<OrganizationProfileFormProps> = (
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
+            <label htmlFor="org-profile-website" className="block text-xs font-semibold text-slate-700 mb-1">
               Website (Optional)
             </label>
             <input
+              id="org-profile-website"
               type="text"
               value={website}
               onChange={(e) => setWebsite(e.target.value)}
@@ -293,11 +296,14 @@ export const OrganizationProfileForm: React.FC<OrganizationProfileFormProps> = (
 
         {/* What They Do */}
         <div>
-          <label className="block text-xs font-semibold text-slate-700 mb-1">
+          <label htmlFor="org-profile-what-they-do" className="block text-xs font-semibold text-slate-700 mb-1">
             What do you do? (1 or 2 concise sentences) *
           </label>
           <textarea
+            id="org-profile-what-they-do"
             rows={2}
+            required
+            aria-required="true"
             value={whatTheyDo}
             onChange={(e) => setWhatTheyDo(e.target.value)}
             placeholder="e.g. We provide after-school robotics and STEM mentoring for underserved middle school students in Boston."
@@ -307,11 +313,14 @@ export const OrganizationProfileForm: React.FC<OrganizationProfileFormProps> = (
 
         {/* Who they serve / sell to */}
         <div>
-          <label className="block text-xs font-semibold text-slate-700 mb-1">
+          <label htmlFor="org-profile-target-audience" className="block text-xs font-semibold text-slate-700 mb-1">
             Who do you serve or sell to? *
           </label>
           <input
+            id="org-profile-target-audience"
             type="text"
+            required
+            aria-required="true"
             value={targetAudience}
             onChange={(e) => setTargetAudience(e.target.value)}
             placeholder="e.g. Public school educators, community foundations, and family philanthropic donors."
@@ -426,6 +435,7 @@ export const OrganizationProfileForm: React.FC<OrganizationProfileFormProps> = (
             <div className="flex gap-2">
               <input
                 type="text"
+                aria-label="Custom 6-month goal"
                 value={customGoal}
                 onChange={(e) => {
                   setCustomGoal(e.target.value);

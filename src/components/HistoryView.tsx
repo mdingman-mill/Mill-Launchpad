@@ -404,11 +404,13 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                 key={item.id}
                 className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 hover:border-slate-300 shadow-xs transition-all flex flex-col lg:flex-row lg:items-center justify-between gap-4"
               >
-                <div
+                <button
+                  type="button"
                   onClick={() => setSelectedRecord(item)}
-                  className="flex-1 min-w-0 cursor-pointer space-y-1.5"
+                  aria-label={`Open ${headingTitle}`}
+                  className="flex-1 min-w-0 text-left cursor-pointer space-y-1.5 rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-2"
                 >
-                  <div className="flex flex-wrap items-center gap-2">
+                  <span className="flex flex-wrap items-center gap-2">
                     <span className="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-slate-900 text-white">
                       {item.toolName}
                     </span>
@@ -429,21 +431,21 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                       <Cpu className="w-3 h-3" />
                       {item.model}
                     </span>
-                  </div>
+                  </span>
 
-                  <h3 className="text-sm font-bold text-slate-900 hover:text-rose-600 transition-colors truncate">
+                  <span className="block text-sm font-bold text-slate-900 hover:text-rose-600 transition-colors truncate">
                     {headingTitle}
-                  </h3>
+                  </span>
 
                   {inputEntries.length > 0 && (
-                    <p className="text-xs text-slate-500 line-clamp-1">
+                    <span className="block text-xs text-slate-500 line-clamp-1">
                       <span className="font-semibold text-slate-600">Inputs: </span>
                       {inputEntries
                         .map(([k, v]) => `${formatFieldLabel(item.toolId, k)}: ${v}`)
                         .join(' • ')}
-                    </p>
+                    </span>
                   )}
-                </div>
+                </button>
 
                 {/* Actions on each record */}
                 <div className="flex flex-wrap items-center gap-2 shrink-0">

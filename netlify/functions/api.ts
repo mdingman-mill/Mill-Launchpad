@@ -459,25 +459,36 @@ export default async (req: Request): Promise<Response> => {
 
     // 10. Gemini generate: /api/gemini/generate
     if (method === 'POST' && pathname === '/api/gemini/generate') {
-      const body = await req.json().catch(() => ({}));
-      const result = await handleGeminiGenerate(authHeader, body);
+      try {
+        const body = await req.json().catch(() => ({}));
+        const result = await handleGeminiGenerate(authHeader, body);
 
-      if (result.errorStatus) {
-        return new Response(JSON.stringify(result.errorData), {
-          status: result.errorStatus,
-          headers: { 'Content-Type': 'application/json', ...corsHeaders },
+        if (result.errorStatus) {
+          return new Response(JSON.stringify(result.errorData), {
+            status: result.errorStatus,
+            headers: { 'Content-Type': 'application/json', ...corsHeaders },
+          });
+        }
+
+        return new Response(result.stream, {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/event-stream; charset=utf-8',
+            'Cache-Control': 'no-cache, no-transform',
+            'X-Accel-Buffering': 'no',
+            ...corsHeaders,
+          },
         });
+      } catch (genErr: any) {
+        console.error('[Netlify Gemini Route Error]:', genErr?.stack || genErr?.message || genErr);
+        return new Response(
+          JSON.stringify({ error: 'Something went wrong. No credit was used. Please try again.' }),
+          {
+            status: 500,
+            headers: { 'Content-Type': 'application/json', ...corsHeaders },
+          }
+        );
       }
-
-      return new Response(result.stream, {
-        status: 200,
-        headers: {
-          'Content-Type': 'text/event-stream; charset=utf-8',
-          'Cache-Control': 'no-cache, no-transform',
-          'X-Accel-Buffering': 'no',
-          ...corsHeaders,
-        },
-      });
     }
 
     return new Response(JSON.stringify({ error: `Not found: ${method} ${pathname}` }), {

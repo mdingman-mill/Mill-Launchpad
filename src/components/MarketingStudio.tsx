@@ -37,7 +37,13 @@ interface MarketingStudioProps {
   inviteOnlyMode?: boolean;
   initialToolLaunch?: { toolId: string; inputs: Record<string, string>; key: number } | null;
   onClearInitialToolLaunch?: () => void;
-  onUsageUpdated: (newOrgUsage: number, newMemberUsage?: number) => void;
+  onUsageUpdated: (
+    newOrgUsage: number,
+    newMemberUsage?: number,
+    isSuccessfulGeneration?: boolean,
+    planLimit?: number,
+    unlimitedGenerations?: boolean
+  ) => void;
   onRequireUpgrade: () => void;
   onEditProfile: () => void;
   onViewProfile?: () => void;
@@ -84,6 +90,13 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
   const [copied, setCopied] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
   const [mobileTab, setMobileTab] = useState<'inputs' | 'deliverable'>('inputs');
+  const [serverUsageSnapshot, setServerUsageSnapshot] = useState<{
+    orgId?: string;
+    used: number;
+    limit: number;
+    unlimited?: boolean;
+    billingResetDate?: string;
+  } | null>(null);
 
   const isTeamOwner = organization ? organization.ownerId === user.id : user.orgRole !== 'member';
   const effectiveOrgName = user.organizationProfile?.orgName || organization?.name || 'Your Organization';
@@ -96,14 +109,52 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
 
   const effectivePlanId = organization?.planId || user.planId;
   const plan = billingService.getPlanById(effectivePlanId);
-  const isUnlimited = user.role === 'super_admin' || Boolean(organization?.unlimitedGenerations);
   const bonusGenerations = organization?.bonusGenerations ?? user.bonusGenerations ?? 0;
-  const maxLimit = (plan?.generationLimit || 50) + bonusGenerations;
-  const currentUsage = organization?.generationsUsedThisMonth ?? user.generationsUsedThisMonth ?? 0;
-  const billingResetDate = organization?.billingResetDate || user.billingResetDate;
+  const activeOrgId = organization?.id || user.organizationId;
+  const hasActiveServerSnapshot =
+    serverUsageSnapshot !== null && (!serverUsageSnapshot.orgId || serverUsageSnapshot.orgId === activeOrgId);
+
+  const isUnlimited =
+    hasActiveServerSnapshot && typeof serverUsageSnapshot.unlimited === 'boolean'
+      ? serverUsageSnapshot.unlimited
+      : user.role === 'super_admin' || Boolean(organization?.unlimitedGenerations);
+  const maxLimit =
+    hasActiveServerSnapshot && serverUsageSnapshot.limit > 0
+      ? serverUsageSnapshot.limit
+      : (plan?.generationLimit || 50) + bonusGenerations;
+  const currentUsage = hasActiveServerSnapshot
+    ? serverUsageSnapshot.used
+    : organization?.generationsUsedThisMonth ?? user.generationsUsedThisMonth ?? 0;
+  const billingResetDate =
+    (hasActiveServerSnapshot ? serverUsageSnapshot.billingResetDate : undefined) ||
+    organization?.billingResetDate ||
+    user.billingResetDate;
   const usagePercentage = isUnlimited ? 0 : Math.min(Math.round((currentUsage / maxLimit) * 100), 100);
   const isNearLimit = !isUnlimited && currentUsage >= maxLimit * 0.8 && currentUsage < maxLimit;
   const isLimitReached = !isUnlimited && currentUsage >= maxLimit;
+
+  const isFieldMissing = (field: ToolDefinition['fields'][number]): boolean => {
+    if (!field.required) return false;
+    const rawVal = toolInputs[field.key] ?? (field.type === 'select' ? field.options?.[0] || '' : '');
+    return !String(rawVal).trim();
+  };
+  const hasMissingRequiredFields = activeTool ? activeTool.fields.some(isFieldMissing) : false;
+
+  const formatResetDate = (isoDate?: string): string => {
+    if (isoDate && /^\d{4}-\d{2}-\d{2}$/.test(isoDate)) {
+      const [y, m, d] = isoDate.split('-').map(Number);
+      const utcDate = new Date(Date.UTC(y, m - 1, d));
+      if (!Number.isNaN(utcDate.getTime())) {
+        return new Intl.DateTimeFormat('en-US', {
+          month: 'long',
+          day: 'numeric',
+          year: 'numeric',
+          timeZone: 'UTC',
+        }).format(utcDate);
+      }
+    }
+    return isoDate || 'the 1st of next month';
+  };
 
   useEffect(() => {
     setOutput('');
@@ -111,6 +162,7 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
     setSavedSuccess(false);
     setIsEditingOutput(false);
     setModelUsed(null);
+    setServerUsageSnapshot(null);
     if (activeTool) {
       setOutputTitle(`${effectiveOrgName} ${activeTool.name}`);
     }
@@ -123,7 +175,8 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
       setActiveToolId(matchedTool.id);
       const initial: Record<string, string> = {};
       matchedTool.fields.forEach((f) => {
-        initial[f.key] = initialToolLaunch.inputs?.[f.key] ?? f.defaultValue ?? '';
+        initial[f.key] =
+          initialToolLaunch.inputs?.[f.key] ?? f.defaultValue ?? (f.type === 'select' ? f.options?.[0] || '' : '');
       });
       setToolInputs(initial);
       setOutput('');
@@ -143,7 +196,7 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
     setActiveToolId(tool.id);
     const initial: Record<string, string> = {};
     tool.fields.forEach((f) => {
-      initial[f.key] = f.defaultValue || '';
+      initial[f.key] = f.defaultValue || (f.type === 'select' ? f.options?.[0] || '' : '');
     });
     setToolInputs(initial);
     setOutput('');
@@ -159,13 +212,106 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
     setToolInputs((prev) => ({ ...prev, [key]: value }));
   };
 
+  const syncUsageFromPayload = (payload: any, isSuccessfulGeneration: boolean) => {
+    if (!payload || typeof payload !== 'object') return;
+    const u = payload.usage && typeof payload.usage === 'object' ? payload.usage : payload;
+    const nextOrgUsed =
+      typeof u.orgGenerationsUsedThisMonth === 'number'
+        ? u.orgGenerationsUsedThisMonth
+        : typeof payload.orgGenerationsUsedThisMonth === 'number'
+          ? payload.orgGenerationsUsedThisMonth
+          : undefined;
+    const nextMemberUsed =
+      typeof u.memberGenerationsUsedThisMonth === 'number'
+        ? u.memberGenerationsUsedThisMonth
+        : typeof payload.memberGenerationsUsedThisMonth === 'number'
+          ? payload.memberGenerationsUsedThisMonth
+          : undefined;
+    const nextPlanLimit =
+      typeof u.planLimit === 'number'
+        ? u.planLimit
+        : typeof payload.planLimit === 'number'
+          ? payload.planLimit
+          : undefined;
+    const nextUnlimited =
+      typeof u.unlimitedGenerations === 'boolean'
+        ? u.unlimitedGenerations
+        : typeof payload.unlimitedGenerations === 'boolean'
+          ? payload.unlimitedGenerations
+          : undefined;
+    const nextResetDate =
+      typeof u.billingResetDate === 'string'
+        ? u.billingResetDate
+        : typeof payload.billingResetDate === 'string'
+          ? payload.billingResetDate
+          : undefined;
+
+    if (typeof nextOrgUsed === 'number') {
+      setServerUsageSnapshot({
+        orgId: activeOrgId,
+        used: nextOrgUsed,
+        limit: typeof nextPlanLimit === 'number' && nextPlanLimit > 0 ? nextPlanLimit : maxLimit,
+        unlimited: typeof nextUnlimited === 'boolean' ? nextUnlimited : isUnlimited,
+        billingResetDate: nextResetDate || billingResetDate,
+      });
+      const updatedOrgUsage = dataService.syncUsage(
+        user.id,
+        nextOrgUsed,
+        nextMemberUsed,
+        isSuccessfulGeneration
+      );
+      onUsageUpdated(
+        updatedOrgUsage,
+        nextMemberUsed,
+        isSuccessfulGeneration,
+        nextPlanLimit,
+        nextUnlimited
+      );
+    }
+  };
+
+  const mapHttpStatusToFriendlyError = (status: number): string => {
+    if (status === 504) {
+      return 'This took too long and was stopped. No credit was used. Please try again.';
+    }
+    if (status === 503 || status === 429) {
+      return 'The writing service is busy right now. No credit was used. Please try again in a minute.';
+    }
+    if (status === 400) {
+      return 'Please fill in the required fields.';
+    }
+    if (status === 403) {
+      return `Your team has used all ${maxLimit} generations this month. Your limit resets on ${formatResetDate(billingResetDate)}.`;
+    }
+    return 'Something went wrong. No credit was used. Please try again.';
+  };
+
+  const isTrustedUserErrorMessage = (msg: string): boolean => {
+    return (
+      msg === 'This took too long and was stopped. No credit was used. Please try again.' ||
+      msg === 'The writing service is busy right now. No credit was used. Please try again in a minute.' ||
+      msg === 'Please fill in the required fields.' ||
+      msg === 'Something went wrong. No credit was used. Please try again.' ||
+      msg.startsWith('Your team has used all ') ||
+      msg.startsWith('Unauthorized:') ||
+      msg.startsWith('Account not found.') ||
+      msg.startsWith('Your account is currently suspended.') ||
+      msg.startsWith('Forbidden:')
+    );
+  };
+
   const handleGenerate = async () => {
     if (!activeTool) return;
+
+    if (hasMissingRequiredFields) {
+      setError('Please fill in the required fields.');
+      return;
+    }
 
     if (isLimitReached) {
       if (inviteOnlyMode) {
         setError(
-          `Monthly generation limit reached (${currentUsage}/${maxLimit}). Contact Millennium Agency if you need additional capacity.`
+          `Your team has used all ${maxLimit} generations this month. Your limit resets on ${formatResetDate(billingResetDate)}.`
         );
       } else {
         onRequireUpgrade();
@@ -182,6 +328,11 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
     setMobileTab('deliverable');
     setOutputTitle(`${user.organizationProfile?.orgName || 'Org'} ${activeTool.name}`);
 
+    const resolvedInputs: Record<string, string> = {};
+    activeTool.fields.forEach((f) => {
+      resolvedInputs[f.key] = toolInputs[f.key] ?? (f.type === 'select' ? f.options?.[0] || '' : '');
+    });
+
     try {
       const idToken = await authService.getIdToken();
       const response = await fetch('/api/gemini/generate', {
@@ -194,28 +345,28 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
           toolId: activeTool.id,
           toolName: activeTool.name,
           organizationProfile: user.organizationProfile,
-          userInputs: toolInputs,
+          userInputs: resolvedInputs,
         }),
       });
 
       if (!response.ok && !response.headers.get('content-type')?.includes('text/event-stream')) {
         const errorData = await response.json().catch(() => ({}));
-        if (response.status === 502 || response.status === 504) {
-          throw new Error(errorData.error || 'The request timed out on the server. Please try again.');
-        }
-        throw new Error(errorData.error || `Generation failed (HTTP ${response.status})`);
+        syncUsageFromPayload(errorData, false);
+        const serverMessage = typeof errorData?.error === 'string' && isTrustedUserErrorMessage(errorData.error)
+          ? errorData.error
+          : mapHttpStatusToFriendlyError(response.status);
+        throw new Error(serverMessage);
       }
 
       const reader = response.body?.getReader();
       if (!reader) {
-        throw new Error('Streaming response is unavailable. Please try again.');
+        throw new Error('Something went wrong. No credit was used. Please try again.');
       }
 
       const decoder = new TextDecoder();
       let accumulatedText = '';
       let buffer = '';
-      let serverOrgUsage: number | undefined;
-      let serverMemberUsage: number | undefined;
+      let usageSyncedOnDone = false;
 
       const processEventBlock = (eventBlock: string) => {
         const dataLines = eventBlock
@@ -226,34 +377,36 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
           .filter(Boolean);
 
         for (const jsonStr of dataLines) {
+          let parsed: any = null;
           try {
-            const parsed = JSON.parse(jsonStr);
-            if (parsed.error) {
-              throw new Error(parsed.error);
-            }
-            if (parsed.reset) {
-              accumulatedText = '';
-              setOutput('');
-            }
-            if (parsed.chunk) {
-              accumulatedText += parsed.chunk;
-              setOutput(accumulatedText);
-            }
-            if (parsed.done) {
-              if (parsed.text) accumulatedText = parsed.text;
-              if (typeof parsed.orgGenerationsUsedThisMonth === 'number') {
-                serverOrgUsage = parsed.orgGenerationsUsedThisMonth;
-              }
-              if (typeof parsed.memberGenerationsUsedThisMonth === 'number') {
-                serverMemberUsage = parsed.memberGenerationsUsedThisMonth;
-              }
-              setOutput(accumulatedText);
-              setModelUsed(parsed.modelUsed || 'gemini-3.5-flash-lite');
-            }
-          } catch (e: any) {
-            if (e.message && e.message !== 'Unexpected end of JSON input') {
-              throw e;
-            }
+            parsed = JSON.parse(jsonStr);
+          } catch {
+            continue;
+          }
+
+          if (parsed.error) {
+            syncUsageFromPayload(parsed, false);
+            setOutput('');
+            const msg =
+              typeof parsed.error === 'string' && isTrustedUserErrorMessage(parsed.error)
+                ? parsed.error
+                : 'Something went wrong. No credit was used. Please try again.';
+            throw new Error(msg);
+          }
+          if (parsed.reset) {
+            accumulatedText = '';
+            setOutput('');
+          }
+          if (parsed.chunk) {
+            accumulatedText += parsed.chunk;
+            setOutput(accumulatedText);
+          }
+          if (parsed.done) {
+            if (parsed.text) accumulatedText = parsed.text;
+            setOutput(accumulatedText);
+            setModelUsed(parsed.modelUsed || 'gemini-3.5-flash-lite');
+            usageSyncedOnDone = true;
+            syncUsageFromPayload(parsed, true);
           }
         }
       };
@@ -282,15 +435,22 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
       }
 
       if (!accumulatedText.trim()) {
-        throw new Error('No content was returned. Please try again.');
+        throw new Error('Something went wrong. No credit was used. Please try again.');
       }
 
-      const newUsage = dataService.incrementUsage(user.id, serverOrgUsage, serverMemberUsage);
-      onUsageUpdated(newUsage, serverMemberUsage);
+      if (!usageSyncedOnDone) {
+        const newUsage = dataService.syncUsage(user.id, undefined, undefined, true);
+        onUsageUpdated(newUsage, undefined, true);
+      }
       dataService.fetchAuditLogs().catch(() => {});
       onToolCompleted();
     } catch (err: any) {
-      setError(err?.message || 'Error communicating with generation engine.');
+      const msg =
+        typeof err?.message === 'string' && isTrustedUserErrorMessage(err.message)
+          ? err.message
+          : 'Something went wrong. No credit was used. Please try again.';
+      setError(msg);
+      setMobileTab('inputs');
     } finally {
       setLoading(false);
     }
@@ -447,8 +607,12 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
             {/* Quick Switch Dropdown between tools */}
             <div className="flex items-center gap-3">
               <div className="flex items-center gap-2">
-                <span className="text-xs text-slate-500 hidden sm:inline">Switch Tool:</span>
+                <label htmlFor="studio-tool-switcher" className="text-xs text-slate-500 hidden sm:inline">
+                  Switch Tool:
+                </label>
                 <select
+                  id="studio-tool-switcher"
+                  aria-label="Switch marketing tool"
                   value={activeTool.id}
                   onChange={(e) => {
                     const next = tools.find((t) => t.id === e.target.value);
@@ -465,7 +629,7 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
               </div>
 
               {/* Usage Quota Pill */}
-              <div className="hidden lg:flex items-center gap-1.5 text-xs text-slate-500 font-mono pl-3 border-l border-slate-200 tabular-nums">
+              <div className="flex items-center gap-1.5 text-xs text-slate-500 font-mono pl-3 border-l border-slate-200 tabular-nums">
                 <Zap className="w-3.5 h-3.5 text-rose-600" />
                 <span>{isUnlimited ? `${currentUsage} / Unlimited` : `${currentUsage}/${maxLimit} used`}</span>
               </div>
@@ -478,9 +642,7 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
               <div className="flex items-center gap-2 font-semibold">
                 <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
                 <span>
-                  {inviteOnlyMode
-                    ? `You have reached your monthly generation limit (${currentUsage}/${maxLimit}). Contact Millennium Agency if you need additional capacity.`
-                    : `You have reached your 100% monthly generation limit (${currentUsage}/${maxLimit}). Upgrade to generate more.`}
+                  Your team has used all {maxLimit} generations this month. Your limit resets on {formatResetDate(billingResetDate)}.
                 </span>
               </div>
               {!inviteOnlyMode && (
@@ -632,52 +794,69 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
                 </div>
 
                 <div className="space-y-3.5">
-                  {activeTool.fields.map((field) => (
-                    <div key={field.key} className="space-y-1">
-                      <label className="block text-xs font-semibold text-slate-700">
-                        {field.label}
-                      </label>
-                      {field.type === 'textarea' ? (
-                        <textarea
-                          rows={3}
-                          value={toolInputs[field.key] || ''}
-                          onChange={(e) => handleInputChange(field.key, e.target.value)}
-                          placeholder={field.placeholder}
-                          className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-rose-500 bg-slate-50/50"
-                        />
-                      ) : field.type === 'select' ? (
-                        <select
-                          value={toolInputs[field.key] || field.options?.[0] || ''}
-                          onChange={(e) => handleInputChange(field.key, e.target.value)}
-                          className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 bg-slate-50/50 focus:outline-none focus:ring-2 focus:ring-rose-500 font-medium text-slate-800"
-                        >
-                          {field.options?.map((opt) => (
-                            <option key={opt} value={opt}>
-                              {opt}
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        <input
-                          type="text"
-                          value={toolInputs[field.key] || ''}
-                          onChange={(e) => handleInputChange(field.key, e.target.value)}
-                          placeholder={field.placeholder}
-                          className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 bg-slate-50/50 focus:outline-none focus:ring-2 focus:ring-rose-500"
-                        />
-                      )}
-                      {field.helperText && (
-                        <p className="text-[10px] text-slate-400">{field.helperText}</p>
-                      )}
-                    </div>
-                  ))}
+                  {activeTool.fields.map((field) => {
+                    const missing = isFieldMissing(field);
+                    const inputId = `tool-input-${activeTool.id}-${field.key}`;
+                    return (
+                      <div key={field.key} className="space-y-1">
+                        <label htmlFor={inputId} className="block text-xs font-semibold text-slate-700">
+                          {field.label}
+                          {field.required && <span className="text-rose-600 ml-0.5" aria-hidden="true">*</span>}
+                        </label>
+                        {field.type === 'textarea' ? (
+                          <textarea
+                            id={inputId}
+                            rows={3}
+                            required={field.required}
+                            aria-required={field.required ? true : undefined}
+                            value={toolInputs[field.key] || ''}
+                            onChange={(e) => handleInputChange(field.key, e.target.value)}
+                            placeholder={field.placeholder}
+                            className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-rose-500 bg-slate-50/50"
+                          />
+                        ) : field.type === 'select' ? (
+                          <select
+                            id={inputId}
+                            required={field.required}
+                            aria-required={field.required ? true : undefined}
+                            value={toolInputs[field.key] || field.options?.[0] || ''}
+                            onChange={(e) => handleInputChange(field.key, e.target.value)}
+                            className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 bg-slate-50/50 focus:outline-none focus:ring-2 focus:ring-rose-500 font-medium text-slate-800"
+                          >
+                            {field.options?.map((opt) => (
+                              <option key={opt} value={opt}>
+                                {opt}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <input
+                            id={inputId}
+                            type="text"
+                            required={field.required}
+                            aria-required={field.required ? true : undefined}
+                            value={toolInputs[field.key] || ''}
+                            onChange={(e) => handleInputChange(field.key, e.target.value)}
+                            placeholder={field.placeholder}
+                            className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 bg-slate-50/50 focus:outline-none focus:ring-2 focus:ring-rose-500"
+                          />
+                        )}
+                        {missing && (
+                          <p className="text-[11px] font-medium text-rose-600">Required</p>
+                        )}
+                        {field.helperText && (
+                          <p className="text-[10px] text-slate-400">{field.helperText}</p>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
 
                 {/* Generate Button */}
                 <button
                   onClick={handleGenerate}
-                  disabled={loading || isLimitReached}
-                  className="w-full py-3.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white font-bold text-xs tracking-wide transition-all shadow-md hover:shadow-lg flex items-center justify-center gap-2 cursor-pointer"
+                  disabled={loading || isLimitReached || hasMissingRequiredFields}
+                  className="w-full py-3.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs tracking-wide transition-all shadow-md hover:shadow-lg flex items-center justify-center gap-2 cursor-pointer"
                 >
                   {loading ? (
                     <>
@@ -714,6 +893,7 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
                 <div className="flex-1 min-w-[200px]">
                   <input
                     type="text"
+                    aria-label="Document title"
                     value={outputTitle}
                     onChange={(e) => setOutputTitle(e.target.value)}
                     placeholder="Document Title..."
@@ -771,8 +951,10 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
                     <div className="h-4 w-px bg-slate-200 mx-1" aria-hidden="true" />
 
                     <button
+                      type="button"
                       onClick={handleExportDocx}
                       disabled={loading}
+                      aria-label="Export formatted Word document"
                       className={`p-1.5 rounded-xl text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors ${
                         loading ? 'opacity-50 cursor-not-allowed' : ''
                       }`}
@@ -790,6 +972,7 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
                   isEditingOutput ? (
                     <textarea
                       rows={22}
+                      aria-label="Edit deliverable markdown"
                       value={output}
                       onChange={(e) => setOutput(e.target.value)}
                       className="w-full h-full p-4 font-mono text-xs text-slate-900 bg-slate-50 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-rose-500"
@@ -844,8 +1027,8 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
                     </button>
                     <button
                       onClick={handleGenerate}
-                      disabled={loading || isLimitReached}
-                      className="inline-flex items-center gap-1.5 text-rose-600 hover:text-rose-700 font-bold"
+                      disabled={loading || isLimitReached || hasMissingRequiredFields}
+                      className="inline-flex items-center gap-1.5 text-rose-600 hover:text-rose-700 font-bold disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
                       <span>Regenerate</span>
@@ -858,7 +1041,7 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
         </div>
       ) : (
         /* =====================================================================
-         * VIEW 2: TOOLS CATALOG OVERVIEW (WHEN BROWSING ALL 8 TOOLS)
+         * VIEW 2: TOOLS CATALOG OVERVIEW (WHEN BROWSING ALL TOOLS)
          * ===================================================================== */
         <div className="space-y-8 animate-in fade-in duration-200">
           {/* Welcome Banner */}
@@ -983,6 +1166,7 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
                 <input
                   type="text"
+                  aria-label="Search marketing tools"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search marketing tools..."
@@ -995,10 +1179,9 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
           {/* All Marketing Tools Cards */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {filteredTools.map((tool) => (
-              <div
+              <article
                 key={tool.id}
-                onClick={() => handleSelectTool(tool)}
-                className="bg-white rounded-2xl p-6 border border-slate-200 hover:border-slate-400/80 shadow-xs hover:shadow-md transition-all flex flex-col justify-between cursor-pointer group"
+                className="relative bg-white rounded-2xl p-6 border border-slate-200 hover:border-slate-400/80 shadow-xs hover:shadow-md transition-all flex flex-col justify-between group"
               >
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-3">
@@ -1042,12 +1225,17 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
                   <span className="text-[11px] text-slate-400 font-medium">
                     {tool.fields.length} guided inputs
                   </span>
-                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 group-hover:text-rose-600 transition-colors">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectTool(tool)}
+                    aria-label={`Open ${tool.name} in Studio`}
+                    className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 group-hover:text-rose-600 transition-colors rounded-lg px-2 py-1 -mr-2 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-2 after:content-[''] after:absolute after:inset-0"
+                  >
                     <span>Open in Studio</span>
                     <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
-                  </span>
+                  </button>
                 </div>
-              </div>
+              </article>
             ))}
           </div>
         </div>

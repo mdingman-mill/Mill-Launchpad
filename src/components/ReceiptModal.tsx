@@ -64,21 +64,27 @@ Thank you for partnering with Millennium Agency!
           </div>
           <div className="flex items-center gap-2">
             <button
+              type="button"
               onClick={handleDownloadText}
+              aria-label="Download text receipt"
               className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-200 transition-colors"
               title="Download text receipt"
             >
               <Download className="w-4 h-4" />
             </button>
             <button
+              type="button"
               onClick={handlePrint}
+              aria-label="Print receipt or save as PDF"
               className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-200 transition-colors"
               title="Print receipt / Save as PDF"
             >
               <Printer className="w-4 h-4" />
             </button>
             <button
+              type="button"
               onClick={onClose}
+              aria-label="Close receipt modal"
               className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200 transition-colors"
             >
               <X className="w-4 h-4" />
