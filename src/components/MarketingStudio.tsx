@@ -1089,13 +1089,13 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
 
           {/* Usage Meter Card */}
           <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div className="space-y-1.5 flex-1 max-w-lg">
-              <div className="flex items-center justify-between text-xs font-bold">
+            <div className="space-y-1.5 flex-1 min-w-0 w-full">
+              <div className="flex items-center justify-between gap-2 text-xs font-bold">
                 <span className="flex items-center gap-1.5 text-slate-800">
-                  <Zap className="w-4 h-4 text-rose-600" />
+                  <Zap className="w-4 h-4 text-rose-600 shrink-0" />
                   <span>Monthly Generation Quota</span>
                 </span>
-                <span className="font-mono text-slate-600 tabular-nums">
+                <span className="font-mono text-slate-600 tabular-nums whitespace-nowrap">
                   {isUnlimited
                     ? `${currentUsage} used · Unlimited`
                     : `${currentUsage} of ${maxLimit} used (${usagePercentage}%)`}
@@ -1117,7 +1117,7 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
                 </div>
               )}
 
-              <div className="flex items-center justify-between text-[11px] text-slate-500">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
                 <span>
                   {inviteOnlyMode ? 'Tier' : 'Plan'}: <strong className="text-slate-700">{plan?.name}</strong>
                   {isUnlimited && (
@@ -1127,14 +1127,14 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
                     <span className="text-slate-400"> · Pooled team quota (your usage: {user.generationsUsedThisMonth || 0})</span>
                   )}
                 </span>
-                <span>Resets on: {billingResetDate}</span>
+                <span className="whitespace-nowrap">Resets on: {billingResetDate}</span>
               </div>
             </div>
 
             {!inviteOnlyMode && !isUnlimited && (
               <button
                 onClick={onRequireUpgrade}
-                className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition-all shadow-xs"
+                className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition-all shadow-xs shrink-0"
               >
                 {effectivePlanId === 'free' ? 'Upgrade to Pro' : 'Manage Subscription'}
               </button>
