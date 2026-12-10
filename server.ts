@@ -275,19 +275,27 @@ export interface AgencySettingsRecord {
   updatedByEmail?: string;
 }
 
-export async function getAgencySettings(): Promise<AgencySettingsRecord> {
+let agencySettingsCache: { value: AgencySettingsRecord; expiresAt: number } | null = null;
+const AGENCY_SETTINGS_CACHE_TTL_MS = 60 * 1000;
+
+export async function getAgencySettings(forceRefresh = false): Promise<AgencySettingsRecord> {
+  if (!forceRefresh && agencySettingsCache && Date.now() < agencySettingsCache.expiresAt) {
+    return agencySettingsCache.value;
+  }
   const snap = await adminDb.collection('settings').doc('agency').get();
   if (!snap.exists) {
-    return {
+    const fallback: AgencySettingsRecord = {
       id: 'agency',
       agencyName: 'Millennium Agency',
       bookingUrl: 'https://calendly.com/lindafanaras/linkedin-intro',
       contactEmail: 'launchpad@mill.agency',
       houseStyleGuide: DEFAULT_HOUSE_STYLE_GUIDE,
     };
+    agencySettingsCache = { value: fallback, expiresAt: Date.now() + AGENCY_SETTINGS_CACHE_TTL_MS };
+    return fallback;
   }
   const data = snap.data() || {};
-  return {
+  const record: AgencySettingsRecord = {
     id: 'agency',
     agencyName:
       typeof data.agencyName === 'string' && data.agencyName.trim()
@@ -307,6 +315,8 @@ export async function getAgencySettings(): Promise<AgencySettingsRecord> {
     updatedBy: typeof data.updatedBy === 'string' ? data.updatedBy : undefined,
     updatedByEmail: typeof data.updatedByEmail === 'string' ? data.updatedByEmail : undefined,
   };
+  agencySettingsCache = { value: record, expiresAt: Date.now() + AGENCY_SETTINGS_CACHE_TTL_MS };
+  return record;
 }
 
 function isValidFirestoreId(id: unknown): id is string {
@@ -1098,6 +1108,7 @@ export async function handleUpdateAgencySettings(
     };
 
     await adminDb.collection('settings').doc('agency').set(record, { merge: true });
+    agencySettingsCache = { value: record, expiresAt: Date.now() + AGENCY_SETTINGS_CACHE_TTL_MS };
 
     await logServerAudit(
       'SETTINGS_UPDATED',
@@ -3868,11 +3879,13 @@ export async function handleGeminiGenerate(
   }
 
   // 3. Check and increment pooled organization usage + per-member usage in a Firestore transaction
+  //    (load agencySettings concurrently to minimize pre-stream latency on serverless)
   const userRef = adminDb.collection('users').doc(userId);
   let orgGenerationsUsedThisMonth = 0;
   let memberGenerationsUsedThisMonth = 0;
   let resolvedOrgId = `org_${userId}`;
   let resolvedUserName = verifiedUser.name || verifiedUser.email?.split('@')[0] || 'Member';
+  const agencySettingsPromise = getAgencySettings().catch(() => null);
 
   try {
     await adminDb.runTransaction(async (transaction) => {
@@ -4028,7 +4041,7 @@ export async function handleGeminiGenerate(
           }, {})
       : {};
 
-  const agencySettings = await getAgencySettings().catch(() => null);
+  const agencySettings = await agencySettingsPromise;
   const houseStyleGuide =
     (agencySettings?.houseStyleGuide || '').trim() || DEFAULT_HOUSE_STYLE_GUIDE;
 
@@ -4170,20 +4183,30 @@ Write the complete deliverable now in full, ready to be reviewed by the marketin
     },
   });
 
-  const MODEL_NAME = 'gemini-3.1-flash-lite';
-  const CALL_TIMEOUT_MS = 30000;
+  const isServerlessEnv = process.env.SERVERLESS === 'true';
+  const MODEL_ATTEMPTS: Array<{ model: string; thinkingLevel: ThinkingLevel }> = [
+    { model: 'gemini-3.5-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL },
+    { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW },
+  ];
+  const CALL_TIMEOUT_MS = isServerlessEnv ? 22000 : 30000;
+  const FIRST_CHUNK_TIMEOUT_MS = isServerlessEnv ? 5500 : 12000;
 
-  const isRateLimitOrServerError = (err: any): boolean => {
+  const isRetryableModelError = (err: any): boolean => {
     if (!err) return false;
+    if (err.name === 'FirstChunkTimeoutError') {
+      return true;
+    }
     if (err.name === 'TimeoutError' || err.message === 'Generation took too long, please try again') {
       return false;
     }
     const status = err.status || err.statusCode || err.code;
-    if (status === 429 || (typeof status === 'number' && status >= 500 && status < 600)) {
+    if (status === 404 || status === 429 || (typeof status === 'number' && status >= 500 && status < 600)) {
       return true;
     }
     const msg = (err.message || String(err)).toLowerCase();
     return (
+      msg.includes('404') ||
+      msg.includes('not_found') ||
       msg.includes('429') ||
       msg.includes('resource_exhausted') ||
       msg.includes('rate limit') ||
@@ -4207,17 +4230,31 @@ Write the complete deliverable now in full, ready to be reviewed by the marketin
         }
       };
 
+      // Flush SSE headers and keepalive comment immediately for Netlify/CDN edge proxies
+      try {
+        controller.enqueue(encoder.encode(': connected\n\n'));
+      } catch {
+        // Ignore if closed
+      }
+
       try {
         let fullText = '';
         let callSucceeded = false;
         let lastError: any = null;
+        let activeModelUsed = MODEL_ATTEMPTS[0].model;
 
-        for (let attempt = 1; attempt <= 2; attempt++) {
+        for (let idx = 0; idx < MODEL_ATTEMPTS.length; idx++) {
+          const { model: attemptModel, thinkingLevel } = MODEL_ATTEMPTS[idx];
+          const attemptNum = idx + 1;
           const callStartTime = Date.now();
-          console.log(`[Gemini Call] Starting call to ${MODEL_NAME} (attempt ${attempt}/2, thinkingLevel: LOW, 30s timeout)...`);
+          console.log(
+            `[Gemini Call] Starting call to ${attemptModel} (attempt ${attemptNum}/${MODEL_ATTEMPTS.length}, thinkingLevel: ${thinkingLevel}, timeout: ${CALL_TIMEOUT_MS}ms)...`
+          );
 
           let timerId: NodeJS.Timeout | null = null;
+          let firstChunkTimerId: NodeJS.Timeout | null = null;
           let isTimedOut = false;
+          let receivedFirstChunk = false;
 
           try {
             const timeoutPromise = new Promise<never>((_, reject) => {
@@ -4227,16 +4264,27 @@ Write the complete deliverable now in full, ready to be reviewed by the marketin
                 err.name = 'TimeoutError';
                 reject(err);
               }, CALL_TIMEOUT_MS);
+
+              if (attemptNum === 1 && MODEL_ATTEMPTS.length > 1) {
+                firstChunkTimerId = setTimeout(() => {
+                  if (!receivedFirstChunk) {
+                    isTimedOut = true;
+                    const err = new Error('Primary model first-chunk timeout; trying fallback model');
+                    err.name = 'FirstChunkTimeoutError';
+                    reject(err);
+                  }
+                }, FIRST_CHUNK_TIMEOUT_MS);
+              }
             });
 
             const executeStream = async (): Promise<string> => {
               const responseStream = await genAI.models.generateContentStream({
-                model: MODEL_NAME,
+                model: attemptModel,
                 contents: userPrompt,
                 config: {
                   systemInstruction,
                   thinkingConfig: {
-                    thinkingLevel: ThinkingLevel.LOW,
+                    thinkingLevel,
                   },
                 },
               });
@@ -4250,6 +4298,13 @@ Write the complete deliverable now in full, ready to be reviewed by the marketin
                 }
                 const textChunk = chunk.text;
                 if (textChunk) {
+                  if (!receivedFirstChunk) {
+                    receivedFirstChunk = true;
+                    if (firstChunkTimerId) {
+                      clearTimeout(firstChunkTimerId);
+                      firstChunkTimerId = null;
+                    }
+                  }
                   streamedText += textChunk;
                   sendEvent({ chunk: textChunk });
                 }
@@ -4261,26 +4316,31 @@ Write the complete deliverable now in full, ready to be reviewed by the marketin
             streamPromise.catch(() => {});
             fullText = await Promise.race([streamPromise, timeoutPromise]);
             if (timerId) clearTimeout(timerId);
+            if (firstChunkTimerId) clearTimeout(firstChunkTimerId);
 
             const callDuration = Date.now() - callStartTime;
-            console.log(`[Gemini Call] Attempt ${attempt} finished in ${callDuration}ms (${(callDuration / 1000).toFixed(2)}s) with ${fullText.length} characters`);
+            console.log(
+              `[Gemini Call] Attempt ${attemptNum} (${attemptModel}) finished in ${callDuration}ms (${(callDuration / 1000).toFixed(2)}s) with ${fullText.length} characters`
+            );
+            activeModelUsed = attemptModel;
             callSucceeded = true;
             break;
           } catch (err: any) {
             if (timerId) clearTimeout(timerId);
+            if (firstChunkTimerId) clearTimeout(firstChunkTimerId);
             const callDuration = Date.now() - callStartTime;
-            console.warn(`[Gemini Call] Attempt ${attempt} failed after ${callDuration}ms:`, err?.message || err);
+            console.warn(`[Gemini Call] Attempt ${attemptNum} (${attemptModel}) failed after ${callDuration}ms:`, err?.message || err);
             lastError = err;
 
-            if (err.name === 'TimeoutError' || err.message === 'Generation took too long, please try again') {
-              console.warn(`[Gemini Call] 30s timeout reached. Aborting without retry.`);
-              break;
-            }
-
-            if (attempt === 1 && isRateLimitOrServerError(err)) {
-              console.log(`[Gemini Call] Error is rate-limit (429) or server (5xx). Retrying (attempt 2/2) after 1000ms...`);
-              sendEvent({ reset: true });
-              await new Promise((r) => setTimeout(r, 1000));
+            const hasNextAttempt = idx + 1 < MODEL_ATTEMPTS.length;
+            if (hasNextAttempt && isRetryableModelError(err)) {
+              console.log(`[Gemini Call] Switching to fallback model (${MODEL_ATTEMPTS[idx + 1].model})...`);
+              if (receivedFirstChunk) {
+                sendEvent({ reset: true });
+              }
+              if (!isServerlessEnv) {
+                await new Promise((r) => setTimeout(r, 300));
+              }
               fullText = '';
               continue;
             }
@@ -4294,9 +4354,11 @@ Write the complete deliverable now in full, ready to be reviewed by the marketin
         if (callSucceeded && fullText && fullText.trim().length > 0) {
           const historyCreatedAt = new Date().toISOString();
           const historyId = `hist_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-          try {
-            const historyCol = adminDb.collection('organizations').doc(resolvedOrgId).collection('history');
-            await historyCol.doc(historyId).set({
+          const historyCol = adminDb.collection('organizations').doc(resolvedOrgId).collection('history');
+
+          const saveHistoryTask = historyCol
+            .doc(historyId)
+            .set({
               id: historyId,
               orgId: resolvedOrgId,
               userId,
@@ -4305,35 +4367,40 @@ Write the complete deliverable now in full, ready to be reviewed by the marketin
               toolName: safeToolName,
               inputs: sanitizedUserInputs,
               output: fullText,
-              model: MODEL_NAME,
+              model: activeModelUsed,
               durationMs: totalRequestTime,
               createdAt: historyCreatedAt,
+            })
+            .then(async () => {
+              // Enforce 12-month history retention periodically without adding query latency to every call
+              if (Math.random() < 0.1) {
+                const cutoffDate = new Date();
+                cutoffDate.setFullYear(cutoffDate.getFullYear() - 1);
+                const cutoffIso = cutoffDate.toISOString();
+                const expiredSnap = await historyCol.where('createdAt', '<', cutoffIso).limit(200).get();
+                if (!expiredSnap.empty) {
+                  const deleteBatch = adminDb.batch();
+                  expiredSnap.docs.forEach((d) => deleteBatch.delete(d.ref));
+                  await deleteBatch.commit();
+                }
+              }
+            })
+            .catch((historyErr: any) => {
+              console.warn(`[Generation History Warning] Failed to save or prune history for org ${resolvedOrgId}:`, historyErr?.message);
             });
 
-            // Enforce 12-month history retention: delete older records when new ones are written
-            const cutoffDate = new Date();
-            cutoffDate.setFullYear(cutoffDate.getFullYear() - 1);
-            const cutoffIso = cutoffDate.toISOString();
-            const expiredSnap = await historyCol.where('createdAt', '<', cutoffIso).limit(200).get();
-            if (!expiredSnap.empty) {
-              const deleteBatch = adminDb.batch();
-              expiredSnap.docs.forEach((d) => deleteBatch.delete(d.ref));
-              await deleteBatch.commit();
-            }
-          } catch (historyErr: any) {
-            console.warn(`[Generation History Warning] Failed to save or prune history for org ${resolvedOrgId}:`, historyErr?.message);
-          }
-
-          await logServerAudit(
+          const auditTask = logServerAudit(
             'TOOL_GENERATION',
             `Generated output with ${safeToolName}`,
             { uid: userId, email: verifiedUser?.email, name: resolvedUserName },
             userId
           );
 
+          await Promise.all([saveHistoryTask, auditTask]);
+
           sendEvent({
             done: true,
-            modelUsed: MODEL_NAME,
+            modelUsed: activeModelUsed,
             text: fullText,
             historyId,
             orgGenerationsUsedThisMonth,
@@ -4983,7 +5050,8 @@ if (process.env.SERVERLESS !== 'true') {
   // Vite or Static Serving
   async function startServer() {
     if (!isProduction) {
-      const { createServer: createViteServer } = await import('vite');
+      const vitePkg = 'vite';
+      const { createServer: createViteServer } = await import(vitePkg);
       const vite = await createViteServer({
         server: { middlewareMode: true },
         appType: 'spa',

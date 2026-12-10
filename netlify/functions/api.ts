@@ -472,9 +472,9 @@ export default async (req: Request): Promise<Response> => {
       return new Response(result.stream, {
         status: 200,
         headers: {
-          'Content-Type': 'text/event-stream',
+          'Content-Type': 'text/event-stream; charset=utf-8',
           'Cache-Control': 'no-cache, no-transform',
-          'Connection': 'keep-alive',
+          'X-Accel-Buffering': 'no',
           ...corsHeaders,
         },
       });

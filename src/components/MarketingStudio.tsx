@@ -178,7 +178,7 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
     setSavedSuccess(false);
     setIsEditingOutput(false);
     setOutput('');
-    setModelUsed('gemini-3.1-flash-lite');
+    setModelUsed('gemini-3.5-flash-lite');
     setMobileTab('deliverable');
     setOutputTitle(`${user.organizationProfile?.orgName || 'Org'} ${activeTool.name}`);
 
@@ -200,6 +200,9 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
 
       if (!response.ok && !response.headers.get('content-type')?.includes('text/event-stream')) {
         const errorData = await response.json().catch(() => ({}));
+        if (response.status === 502 || response.status === 504) {
+          throw new Error(errorData.error || 'The request timed out on the server. Please try again.');
+        }
         throw new Error(errorData.error || `Generation failed (HTTP ${response.status})`);
       }
 
@@ -214,20 +217,15 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
       let serverOrgUsage: number | undefined;
       let serverMemberUsage: number | undefined;
 
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
+      const processEventBlock = (eventBlock: string) => {
+        const dataLines = eventBlock
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter((line) => line.startsWith('data:'))
+          .map((line) => line.replace(/^data:\s*/, ''))
+          .filter(Boolean);
 
-        buffer += decoder.decode(value, { stream: true });
-        const events = buffer.split('\n\n');
-        buffer = events.pop() || '';
-
-        for (const event of events) {
-          const trimmed = event.trim();
-          if (!trimmed.startsWith('data:')) continue;
-          const jsonStr = trimmed.replace(/^data:\s*/, '');
-          if (!jsonStr) continue;
-
+        for (const jsonStr of dataLines) {
           try {
             const parsed = JSON.parse(jsonStr);
             if (parsed.error) {
@@ -250,12 +248,35 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
                 serverMemberUsage = parsed.memberGenerationsUsedThisMonth;
               }
               setOutput(accumulatedText);
-              setModelUsed(parsed.modelUsed || 'gemini-3.1-flash-lite');
+              setModelUsed(parsed.modelUsed || 'gemini-3.5-flash-lite');
             }
           } catch (e: any) {
             if (e.message && e.message !== 'Unexpected end of JSON input') {
               throw e;
             }
+          }
+        }
+      };
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) {
+          buffer += decoder.decode();
+          if (buffer.trim()) {
+            for (const block of buffer.split(/\r?\n\r?\n/)) {
+              if (block.trim()) processEventBlock(block);
+            }
+          }
+          break;
+        }
+
+        buffer += decoder.decode(value, { stream: true });
+        const events = buffer.split(/\r?\n\r?\n/);
+        buffer = events.pop() || '';
+
+        for (const event of events) {
+          if (event.trim()) {
+            processEventBlock(event);
           }
         }
       }
@@ -701,7 +722,7 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
                   {loading ? (
                     <div className="text-[10px] text-rose-600 px-1 mt-0.5 flex items-center gap-1.5 font-medium">
                       <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse inline-block"></span>
-                      <span>Streaming live from Gemini (gemini-3.1-flash-lite)...</span>
+                      <span>Streaming live from Gemini ({modelUsed || 'gemini-3.5-flash-lite'})...</span>
                     </div>
                   ) : modelUsed ? (
                     <div className="text-[10px] text-slate-500 px-1 mt-0.5 flex items-center gap-1.5">
