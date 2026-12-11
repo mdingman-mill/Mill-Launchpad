@@ -1120,7 +1120,12 @@ class DataService {
     }
   }
 
-  public async createInvite(email: string, note?: string, expiresAt?: string): Promise<Invite> {
+  public async createInvite(
+    email: string,
+    note?: string,
+    expiresAt?: string,
+    sendEmail: boolean = true
+  ): Promise<{ invite: Invite; emailSent: boolean; emailSkipped: boolean }> {
     const token = await auth.currentUser?.getIdToken();
     if (!token) throw new Error('Not authenticated');
     const res = await fetch('/api/invites', {
@@ -1129,14 +1134,18 @@ class DataService {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({ email, note, expiresAt }),
+      body: JSON.stringify({ email, note, expiresAt, sendEmail }),
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       throw new Error(err.error || 'Failed to create invite');
     }
     const data = await res.json();
-    return data.invite as Invite;
+    return {
+      invite: data.invite as Invite,
+      emailSent: Boolean(data.emailSent),
+      emailSkipped: Boolean(data.emailSkipped),
+    };
   }
 
   public async revokeInvite(id: string): Promise<void> {
@@ -1233,7 +1242,9 @@ class DataService {
     }
   }
 
-  public async approveInviteRequest(requestId: string): Promise<{ request: InviteRequest; invite: Invite }> {
+  public async approveInviteRequest(
+    requestId: string
+  ): Promise<{ request: InviteRequest; invite: Invite; emailSent: boolean }> {
     const token = await auth.currentUser?.getIdToken();
     if (!token) throw new Error('Not authenticated');
     const res = await fetch(`/api/invite-requests/${encodeURIComponent(requestId)}/approve`, {
@@ -1248,6 +1259,7 @@ class DataService {
     return {
       request: data.request as InviteRequest,
       invite: data.invite as Invite,
+      emailSent: Boolean(data.emailSent),
     };
   }
 
@@ -1557,7 +1569,10 @@ class DataService {
     return data;
   }
 
-  public async createTeamInvite(email: string, organizationId?: string): Promise<TeamInvite> {
+  public async createTeamInvite(
+    email: string,
+    organizationId?: string
+  ): Promise<{ invite: TeamInvite; emailSent: boolean }> {
     const token = await auth.currentUser?.getIdToken();
     if (!token) throw new Error('Not authenticated');
     const res = await fetch('/api/team/invites', {
@@ -1573,7 +1588,10 @@ class DataService {
       throw new Error(err.error || 'Failed to invite team member');
     }
     const data = await res.json();
-    return data.invite as TeamInvite;
+    return {
+      invite: data.invite as TeamInvite,
+      emailSent: Boolean(data.emailSent),
+    };
   }
 
   public async revokeTeamInvite(inviteId: string, organizationId?: string): Promise<void> {

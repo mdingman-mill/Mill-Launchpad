@@ -235,6 +235,19 @@ function classifyActivity(log: AuditLogEntry): ActivityClassification {
     };
   }
 
+  if (action === 'EMAIL_SENT' || action === 'EMAIL_FAILED') {
+    const isFailed = action === 'EMAIL_FAILED';
+    return {
+      category: 'workspace',
+      categoryLabel: isFailed ? 'Email Failed' : 'Email Sent',
+      displayTitle: isFailed ? 'Invitation Email Failed' : 'Invitation Email Sent',
+      badgeStyle: isFailed
+        ? { bg: 'bg-amber-50', text: 'text-amber-800', border: 'border-amber-200' }
+        : { bg: 'bg-emerald-50', text: 'text-emerald-700', border: 'border-emerald-200' },
+      iconType: 'team',
+    };
+  }
+
   return {
     category: 'other',
     categoryLabel: 'Account Activity',
@@ -285,6 +298,8 @@ export const AccountBillingView: React.FC<AccountBillingViewProps> = ({
   const [teamActionBusy, setTeamActionBusy] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
+  const [feedbackVariant, setFeedbackVariant] = useState<'success' | 'warning'>('success');
+  const [copiedTeamInviteId, setCopiedTeamInviteId] = useState<string | null>(null);
 
   // Activity History State
   const [activities, setActivities] = useState<AuditLogEntry[]>(() => dataService.getUserActivity(user.id));
@@ -522,18 +537,32 @@ export const AccountBillingView: React.FC<AccountBillingViewProps> = ({
     try {
       setTeamActionBusy(true);
       setTeamError(null);
-      await dataService.createTeamInvite(cleanedEmail, targetTeamOrgId);
+      const { emailSent } = await dataService.createTeamInvite(cleanedEmail, targetTeamOrgId);
       setInviteEmail('');
       await Promise.all([loadTeamState(targetTeamOrgId), refreshUserTeams()]);
       refreshActivities();
-      setFeedbackMsg(
-        `Team invitation sent to ${cleanedEmail}. They can accept or decline it from their team switcher.`
-      );
+      if (emailSent) {
+        setFeedbackVariant('success');
+        setFeedbackMsg(`Invitation emailed to ${cleanedEmail}`);
+      } else {
+        setFeedbackVariant('warning');
+        setFeedbackMsg("Invite created, but the email didn't send. Copy the link and send it yourself.");
+      }
     } catch (err: any) {
       setTeamError(err?.message || 'Unable to send team invite.');
     } finally {
       setTeamActionBusy(false);
     }
+  };
+
+  const handleCopyTeamInviteLink = (inviteId: string) => {
+    const link = window.location.origin;
+    navigator.clipboard.writeText(link).then(() => {
+      setCopiedTeamInviteId(inviteId);
+      setTimeout(() => setCopiedTeamInviteId(null), 2500);
+      setFeedbackVariant('success');
+      setFeedbackMsg(`Launchpad link copied (${link}). Share it with your teammate so they can sign in with Google and accept.`);
+    });
   };
 
   const handleRevokeTeamInvite = async (inviteId: string, email: string) => {
@@ -960,12 +989,27 @@ export const AccountBillingView: React.FC<AccountBillingViewProps> = ({
       </div>
 
       {feedbackMsg && (
-        <div className="p-3 bg-emerald-50 text-emerald-800 text-xs rounded-xl border border-emerald-200 flex items-center justify-between">
+        <div
+          className={`p-3 text-xs rounded-xl border flex items-center justify-between gap-2 ${
+            feedbackVariant === 'warning' && feedbackMsg.startsWith('Invite created')
+              ? 'bg-amber-50 text-amber-900 border-amber-200 font-semibold'
+              : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+          }`}
+        >
           <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            {feedbackVariant === 'warning' && feedbackMsg.startsWith('Invite created') ? (
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            )}
             <span>{feedbackMsg}</span>
           </div>
-          <button onClick={() => setFeedbackMsg(null)} className="text-emerald-900 font-bold cursor-pointer">
+          <button
+            type="button"
+            aria-label="Dismiss notification"
+            onClick={() => setFeedbackMsg(null)}
+            className="font-bold cursor-pointer px-1"
+          >
             &times;
           </button>
         </div>
@@ -2333,19 +2377,41 @@ export const AccountBillingView: React.FC<AccountBillingViewProps> = ({
                           <td className="py-3 px-4 font-mono tabular-nums text-[11px] text-slate-500">
                             {inv.expiresAt ? new Date(inv.expiresAt).toLocaleDateString() : 'Never'}
                           </td>
-                          <td className="py-3 px-4 text-right">
-                            {isInspectedOwner ? (
+                          <td className="py-3 px-4 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center justify-end gap-1.5">
                               <button
                                 type="button"
-                                disabled={teamActionBusy}
-                                onClick={() => handleRevokeTeamInvite(inv.id, inv.email)}
-                                className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                                onClick={() => handleCopyTeamInviteLink(inv.id)}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border inline-flex items-center gap-1 transition-all cursor-pointer ${
+                                  copiedTeamInviteId === inv.id
+                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                                    : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-200'
+                                }`}
+                                title="Copy Launchpad sign-in link"
                               >
-                                Revoke
+                                {copiedTeamInviteId === inv.id ? (
+                                  <>
+                                    <Check className="w-3 h-3 text-emerald-600" />
+                                    <span>Copied</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="w-3 h-3 text-slate-400" />
+                                    <span>Copy Link</span>
+                                  </>
+                                )}
                               </button>
-                            ) : (
-                              <span className="text-[11px] text-slate-400">—</span>
-                            )}
+                              {isInspectedOwner && (
+                                <button
+                                  type="button"
+                                  disabled={teamActionBusy}
+                                  onClick={() => handleRevokeTeamInvite(inv.id, inv.email)}
+                                  className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                                >
+                                  Revoke
+                                </button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       ))}

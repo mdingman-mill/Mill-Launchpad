@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   User,
   Invoice,
@@ -69,6 +69,7 @@ type AdminTabKey =
 interface AdminPanelProps {
   currentUser: User;
   inviteOnlyMode?: boolean;
+  requestedTab?: { tab: AdminTabKey; key: number };
   onPlatformSettingsChanged?: (settings: PlatformSettings) => void;
   onViewReceipt: (invoice: Invoice) => void;
 }
@@ -76,10 +77,11 @@ interface AdminPanelProps {
 export const AdminPanel: React.FC<AdminPanelProps> = ({
   currentUser,
   inviteOnlyMode = false,
+  requestedTab,
   onPlatformSettingsChanged,
   onViewReceipt,
 }) => {
-  const [activeTab, setActiveTab] = useState<AdminTabKey>('dashboard');
+  const [activeTab, setActiveTab] = useState<AdminTabKey>(requestedTab?.tab || 'dashboard');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   const [users, setUsers] = useState<User[]>(() => dataService.getUsers());
@@ -98,12 +100,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [newInviteEmail, setNewInviteEmail] = useState('');
   const [newInviteNote, setNewInviteNote] = useState('');
   const [newInviteExpiresAt, setNewInviteExpiresAt] = useState('');
+  const [newInviteSendEmail, setNewInviteSendEmail] = useState(true);
   const [isCreatingInvite, setIsCreatingInvite] = useState(false);
   const [copiedInviteId, setCopiedInviteId] = useState<string | null>(null);
+  const [inviteTabFeedback, setInviteTabFeedback] = useState<{
+    inviteId?: string;
+    message: string;
+    variant: 'success' | 'warning';
+  } | null>(null);
 
   // Direct user invite modal state
   const [inviteName, setInviteName] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
+  const [directInviteSendEmail, setDirectInviteSendEmail] = useState(true);
+  const [isCreatingDirectInvite, setIsCreatingDirectInvite] = useState(false);
+  const [directInviteFeedback, setDirectInviteFeedback] = useState<{
+    inviteId: string;
+    message: string;
+    variant: 'success' | 'warning';
+  } | null>(null);
 
   // Search & Filter state for Users table
   const [userSearch, setUserSearch] = useState('');
@@ -119,7 +134,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [newRuleNotes, setNewRuleNotes] = useState('');
 
   // Notification feedback
-  const [adminNotification, setAdminNotification] = useState<string | null>(null);
+  const [adminNotification, setAdminNotification] = useState<{
+    message: string;
+    variant: 'success' | 'warning';
+  } | null>(null);
+  const notifyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [platformSettings, setPlatformSettings] = useState<PlatformSettings>(() => ({
     inviteOnlyMode: inviteOnlyMode ?? dataService.getPlatformSettings().inviteOnlyMode,
   }));
@@ -152,6 +171,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const isReadOnlySupport = currentUser.role === 'support';
 
   useEffect(() => {
+    if (requestedTab?.tab) {
+      setActiveTab(requestedTab.tab);
+      setMobileNavOpen(false);
+    }
+  }, [requestedTab]);
+
+  useEffect(() => {
     setPlatformSettings((prev) => ({ ...prev, inviteOnlyMode }));
   }, [inviteOnlyMode]);
 
@@ -161,9 +187,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     }
   }, [platformSettings.inviteOnlyMode, activeTab]);
 
-  const notify = (msg: string) => {
-    setAdminNotification(msg);
-    setTimeout(() => setAdminNotification(null), 3500);
+  useEffect(() => {
+    return () => {
+      if (notifyTimerRef.current) clearTimeout(notifyTimerRef.current);
+    };
+  }, []);
+
+  const notify = (message: string, variant: 'success' | 'warning' = 'success') => {
+    if (notifyTimerRef.current) clearTimeout(notifyTimerRef.current);
+    setAdminNotification({ message, variant });
+    notifyTimerRef.current = setTimeout(
+      () => setAdminNotification(null),
+      variant === 'warning' ? 10000 : 5000
+    );
   };
 
   const refreshInvites = async () => {
@@ -392,15 +428,33 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     if (!newInviteEmail.trim()) return;
     try {
       setIsCreatingInvite(true);
-      const created = await dataService.createInvite(newInviteEmail, newInviteNote, newInviteExpiresAt);
+      const { invite: created, emailSent, emailSkipped } = await dataService.createInvite(
+        newInviteEmail,
+        newInviteNote,
+        newInviteExpiresAt,
+        newInviteSendEmail
+      );
       setNewInviteEmail('');
       setNewInviteNote('');
       setNewInviteExpiresAt('');
+      setNewInviteSendEmail(true);
       await refreshInvites();
       refreshAll();
-      notify(`Complimentary access invite created for ${created.email}`);
+      if (emailSkipped) {
+        const msg = `Complimentary access invite created for ${created.email}. Copy the link below to share.`;
+        setInviteTabFeedback({ inviteId: created.id, message: msg, variant: 'success' });
+        notify(msg);
+      } else if (emailSent) {
+        const msg = `Invitation emailed to ${created.email}`;
+        setInviteTabFeedback({ inviteId: created.id, message: msg, variant: 'success' });
+        notify(msg);
+      } else {
+        const msg = "Invite created, but the email didn't send. Copy the link and send it yourself.";
+        setInviteTabFeedback({ inviteId: created.id, message: msg, variant: 'warning' });
+        notify(msg, 'warning');
+      }
     } catch (err: any) {
-      notify(`Failed to create invite: ${err.message}`);
+      notify(`Failed to create invite: ${err.message}`, 'warning');
     } finally {
       setIsCreatingInvite(false);
     }
@@ -431,12 +485,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const handleApproveInviteRequest = async (reqItem: InviteRequest) => {
     try {
       setBusyInviteRequestId(reqItem.id);
-      const { invite } = await dataService.approveInviteRequest(reqItem.id);
+      const { invite, emailSent } = await dataService.approveInviteRequest(reqItem.id);
       await refreshInvites();
       refreshAll();
-      notify(`Approved ${reqItem.email} and created complimentary invite (${invite.id}). Copy the link below to share.`);
+      if (emailSent) {
+        const msg = `Invitation emailed to ${reqItem.email}`;
+        setInviteTabFeedback({ inviteId: invite.id, message: msg, variant: 'success' });
+        notify(msg);
+      } else {
+        const msg = "Invite created, but the email didn't send. Copy the link and send it yourself.";
+        setInviteTabFeedback({ inviteId: invite.id, message: msg, variant: 'warning' });
+        notify(msg, 'warning');
+      }
     } catch (err: any) {
-      notify(`Failed to approve invite request: ${err.message}`);
+      notify(`Failed to approve invite request: ${err.message}`, 'warning');
     } finally {
       setBusyInviteRequestId(null);
     }
@@ -651,17 +713,38 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   const handleDirectInvite = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!inviteEmail || !inviteName) return;
+    if (!inviteEmail || !inviteName || isCreatingDirectInvite) return;
 
     try {
-      await dataService.createInvite(inviteEmail, `Direct invite for ${inviteName}`);
+      setIsCreatingDirectInvite(true);
+      const { invite: created, emailSent, emailSkipped } = await dataService.createInvite(
+        inviteEmail,
+        `Direct invite for ${inviteName}`,
+        undefined,
+        directInviteSendEmail
+      );
       setInviteName('');
       setInviteEmail('');
+      setDirectInviteSendEmail(true);
       await refreshInvites();
       refreshAll();
-      notify(`Created complimentary invite for ${inviteEmail}`);
+      if (emailSkipped) {
+        const msg = `Complimentary invite created for ${created.email}. Copy the link below to share.`;
+        setDirectInviteFeedback({ inviteId: created.id, message: msg, variant: 'success' });
+        notify(msg);
+      } else if (emailSent) {
+        const msg = `Invitation emailed to ${created.email}`;
+        setDirectInviteFeedback({ inviteId: created.id, message: msg, variant: 'success' });
+        notify(msg);
+      } else {
+        const msg = "Invite created, but the email didn't send. Copy the link and send it yourself.";
+        setDirectInviteFeedback({ inviteId: created.id, message: msg, variant: 'warning' });
+        notify(msg, 'warning');
+      }
     } catch (err: any) {
-      notify(`Failed to invite ${inviteEmail}: ${err.message}`);
+      notify(`Failed to invite ${inviteEmail}: ${err.message}`, 'warning');
+    } finally {
+      setIsCreatingDirectInvite(false);
     }
   };
 
@@ -893,12 +976,29 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       </div>
 
       {adminNotification && (
-        <div className="p-3 bg-emerald-50 text-emerald-900 text-xs font-bold rounded-2xl border border-emerald-200 flex items-center justify-between animate-in fade-in duration-150">
+        <div
+          className={`p-3 text-xs font-bold rounded-2xl border flex items-center justify-between animate-in fade-in duration-150 ${
+            adminNotification.variant === 'warning'
+              ? 'bg-amber-50 text-amber-900 border-amber-200'
+              : 'bg-emerald-50 text-emerald-900 border-emerald-200'
+          }`}
+        >
           <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>{adminNotification}</span>
+            {adminNotification.variant === 'warning' ? (
+              <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            )}
+            <span>{adminNotification.message}</span>
           </div>
-          <button onClick={() => setAdminNotification(null)} className="cursor-pointer">&times;</button>
+          <button
+            type="button"
+            aria-label="Dismiss notification"
+            onClick={() => setAdminNotification(null)}
+            className="cursor-pointer px-1"
+          >
+            &times;
+          </button>
         </div>
       )}
 
@@ -1916,10 +2016,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
             <form onSubmit={handleCreateInvite} className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label htmlFor="complimentary-invite-email" className="block text-xs font-bold text-slate-700 mb-1">
                   Recipient Email Address <span className="text-rose-600">*</span>
                 </label>
                 <input
+                  id="complimentary-invite-email"
                   type="email"
                   required
                   value={newInviteEmail}
@@ -1930,10 +2031,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label htmlFor="complimentary-invite-note" className="block text-xs font-bold text-slate-700 mb-1">
                   Optional Note / Reference
                 </label>
                 <input
+                  id="complimentary-invite-note"
                   type="text"
                   value={newInviteNote}
                   onChange={(e) => setNewInviteNote(e.target.value)}
@@ -1943,10 +2045,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label htmlFor="complimentary-invite-expires" className="block text-xs font-bold text-slate-700 mb-1">
                   Optional Expiration Date
                 </label>
                 <input
+                  id="complimentary-invite-expires"
                   type="date"
                   value={newInviteExpiresAt}
                   onChange={(e) => setNewInviteExpiresAt(e.target.value)}
@@ -1954,11 +2057,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 />
               </div>
 
-              <div className="sm:col-span-3 flex justify-end pt-2">
+              <div className="sm:col-span-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2">
+                <label
+                  htmlFor="complimentary-invite-send-email"
+                  className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer select-none"
+                >
+                  <input
+                    id="complimentary-invite-send-email"
+                    type="checkbox"
+                    checked={newInviteSendEmail}
+                    onChange={(e) => setNewInviteSendEmail(e.target.checked)}
+                    className="w-4 h-4 rounded border-slate-300 text-rose-600 focus:ring-rose-500 cursor-pointer"
+                  />
+                  <span>Send email</span>
+                </label>
+
                 <button
                   type="submit"
                   disabled={isCreatingInvite || !newInviteEmail.trim()}
-                  className="px-5 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold flex items-center gap-2 shadow-xs cursor-pointer disabled:opacity-50 transition-all"
+                  className="px-5 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-2 shadow-xs cursor-pointer disabled:opacity-50 transition-all"
                 >
                   {isCreatingInvite ? (
                     <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
@@ -1969,6 +2086,54 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 </button>
               </div>
             </form>
+
+            {inviteTabFeedback && (
+              <div
+                className={`p-3 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 ${
+                  inviteTabFeedback.variant === 'warning'
+                    ? 'bg-amber-50 border-amber-200 text-amber-900'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                }`}
+              >
+                <div className="flex items-center gap-2 font-semibold">
+                  {inviteTabFeedback.variant === 'warning' ? (
+                    <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                  ) : (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  )}
+                  <span>{inviteTabFeedback.message}</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  {inviteTabFeedback.inviteId && (
+                    <button
+                      type="button"
+                      onClick={() => handleCopyInviteLink(inviteTabFeedback.inviteId!)}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-800 inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      {copiedInviteId === inviteTabFeedback.inviteId ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-emerald-600" />
+                          <span>Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5 text-slate-500" />
+                          <span>Copy Link</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    aria-label="Dismiss invite status"
+                    onClick={() => setInviteTabFeedback(null)}
+                    className="px-1.5 text-slate-500 hover:text-slate-800 cursor-pointer font-bold"
+                  >
+                    &times;
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Incoming Invite Requests from Landing Page */}
@@ -2423,8 +2588,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
             <form onSubmit={handleDirectInvite} className="space-y-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Contact Name</label>
+                <label htmlFor="direct-invite-name" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Contact Name
+                </label>
                 <input
+                  id="direct-invite-name"
                   type="text"
                   required
                   value={inviteName}
@@ -2435,8 +2603,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Email Address</label>
+                <label htmlFor="direct-invite-email" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Email Address
+                </label>
                 <input
+                  id="direct-invite-email"
                   type="email"
                   required
                   value={inviteEmail}
@@ -2446,13 +2617,66 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 />
               </div>
 
+              <label
+                htmlFor="direct-invite-send-email"
+                className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer select-none pt-1"
+              >
+                <input
+                  id="direct-invite-send-email"
+                  type="checkbox"
+                  checked={directInviteSendEmail}
+                  onChange={(e) => setDirectInviteSendEmail(e.target.checked)}
+                  className="w-4 h-4 rounded border-slate-300 text-rose-600 focus:ring-rose-500 cursor-pointer"
+                />
+                <span>Send email</span>
+              </label>
+
               <button
                 type="submit"
-                className="w-full py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold"
+                disabled={isCreatingDirectInvite}
+                className="w-full py-2.5 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold cursor-pointer"
               >
-                Create Account & Provision
+                {isCreatingDirectInvite ? 'Creating...' : 'Create Account & Provision'}
               </button>
             </form>
+
+            {directInviteFeedback && (
+              <div
+                className={`p-3 rounded-xl border text-xs flex flex-col gap-2 ${
+                  directInviteFeedback.variant === 'warning'
+                    ? 'bg-amber-50 border-amber-200 text-amber-900'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                }`}
+              >
+                <div className="flex items-start gap-2 font-semibold">
+                  {directInviteFeedback.variant === 'warning' ? (
+                    <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  ) : (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  )}
+                  <span>{directInviteFeedback.message}</span>
+                </div>
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleCopyInviteLink(directInviteFeedback.inviteId)}
+                    className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-800 inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    {copiedInviteId === directInviteFeedback.inviteId ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5 text-slate-500" />
+                        <span>Copy Link</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

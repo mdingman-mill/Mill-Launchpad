@@ -44,26 +44,57 @@ function loadFirebaseConfig(): any {
 const firebaseConfig = loadFirebaseConfig();
 
 // Helper to parse service account key (JSON or base64 encoded JSON)
-function parseServiceAccountKey(raw: string): any {
-  const trimmed = raw.trim();
+function parseServiceAccountKey(raw: string): any | null {
+  let trimmed = raw.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    trimmed = trimmed.slice(1, -1).trim();
+  }
+  if (!trimmed) return null;
+
   if (trimmed.startsWith('{')) {
-    return JSON.parse(trimmed);
+    const parsed = JSON.parse(trimmed);
+    return parsed && typeof parsed === 'object' ? parsed : null;
   }
-  try {
-    const decoded = Buffer.from(trimmed, 'base64').toString('utf8');
-    return JSON.parse(decoded);
-  } catch {
-    return JSON.parse(trimmed);
+
+  if (/^[A-Za-z0-9+/=_-]+$/.test(trimmed)) {
+    const decoded = Buffer.from(trimmed, 'base64').toString('utf8').trim();
+    if (decoded.startsWith('{')) {
+      const parsed = JSON.parse(decoded);
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    }
   }
+
+  return null;
 }
 
 let credentialOption: any = undefined;
-if (process.env.FIREBASE_SERVICE_ACCOUNT_KEY) {
+const rawServiceAccountKey = process.env.FIREBASE_SERVICE_ACCOUNT_KEY;
+if (rawServiceAccountKey && rawServiceAccountKey.trim()) {
+  const isServerlessRuntime = process.env.NETLIFY === 'true' || process.env.SERVERLESS === 'true';
   try {
-    const serviceAccount = parseServiceAccountKey(process.env.FIREBASE_SERVICE_ACCOUNT_KEY);
-    credentialOption = cert(serviceAccount);
+    const serviceAccount = parseServiceAccountKey(rawServiceAccountKey);
+    const hasServiceAccountFields =
+      serviceAccount &&
+      typeof serviceAccount === 'object' &&
+      (serviceAccount.client_email || serviceAccount.clientEmail) &&
+      (serviceAccount.private_key || serviceAccount.privateKey);
+    if (hasServiceAccountFields) {
+      credentialOption = cert(serviceAccount);
+    } else if (isServerlessRuntime) {
+      console.error(
+        'FIREBASE_SERVICE_ACCOUNT_KEY is not a valid Firebase service account JSON key; falling back to default credentials.'
+      );
+    } else {
+      console.warn(
+        'FIREBASE_SERVICE_ACCOUNT_KEY is not a service account JSON key; using Application Default Credentials.'
+      );
+    }
   } catch (err: any) {
-    console.error('Failed to parse FIREBASE_SERVICE_ACCOUNT_KEY:', err.message);
+    const logFn = isServerlessRuntime ? console.error : console.warn;
+    logFn('Failed to parse FIREBASE_SERVICE_ACCOUNT_KEY:', err.message);
   }
 }
 
@@ -1042,6 +1073,409 @@ export async function logServerAudit(
   }
 }
 
+// =========================================================================
+// TRANSACTIONAL EMAIL (SENDGRID HTTP V3 API)
+// =========================================================================
+const SYSTEM_EMAIL_ACTOR = {
+  uid: 'system',
+  email: 'system@mill.agency',
+  name: 'System',
+};
+
+export function getAppBaseUrl(): string {
+  const raw = (process.env.APP_URL || '').trim();
+  if (!raw || raw === 'MY_APP_URL') {
+    return 'https://launchpad.mill.agency';
+  }
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
+    }
+  } catch {
+    // Fall through to default production URL
+  }
+  return 'https://launchpad.mill.agency';
+}
+
+function escapeEmailHtml(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function sanitizeEmailHeaderValue(value: unknown, maxLen: number = 200): string {
+  return String(value ?? '')
+    .replace(/[\r\n]+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+
+function getAdminNotifyEmails(): string[] {
+  const raw = (process.env.ADMIN_NOTIFY_EMAILS || '').trim();
+  const candidates = raw
+    ? raw
+        .split(',')
+        .map((e) => e.trim().toLowerCase())
+        .filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e))
+    : SUPER_ADMIN_EMAILS;
+  return Array.from(new Set(candidates));
+}
+
+function formatEmailDate(isoDate: string): string {
+  const parsed = new Date(isoDate);
+  if (isNaN(parsed.getTime())) return isoDate;
+  return parsed.toLocaleDateString('en-US', {
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+
+function buildLaunchpadEmail(params: {
+  bodyParagraphsHtml: string[];
+  bodyParagraphsText: string[];
+  ctaLabel: string;
+  ctaUrl: string;
+}): { html: string; text: string } {
+  const safeCtaLabel = escapeEmailHtml(params.ctaLabel);
+  const safeCtaUrl = escapeEmailHtml(params.ctaUrl);
+
+  const paragraphsHtml = params.bodyParagraphsHtml
+    .map(
+      (p) =>
+        `<p style="margin:0 0 16px 0;font-size:15px;line-height:1.6;color:#334155;">${p}</p>`
+    )
+    .join('\n              ');
+
+  const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Millennium Agency Launchpad</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f8fafc;padding:32px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:560px;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;">
+          <tr>
+            <td style="padding:24px 32px;border-bottom:1px solid #f1f5f9;background-color:#0f172a;">
+              <div style="font-size:16px;font-weight:700;color:#ffffff;letter-spacing:-0.01em;">Millennium Agency Launchpad</div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:32px;">
+              ${paragraphsHtml}
+              <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:24px 0 8px 0;">
+                <tr>
+                  <td style="border-radius:10px;background-color:#e11d48;">
+                    <a href="${safeCtaUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:12px 22px;font-size:14px;font-weight:700;color:#ffffff;text-decoration:none;border-radius:10px;">${safeCtaLabel}</a>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:20px 32px;border-top:1px solid #f1f5f9;background-color:#f8fafc;">
+              <p style="margin:0;font-size:12px;line-height:1.5;color:#64748b;">
+                Millennium Agency &middot; <a href="https://mill.agency" target="_blank" rel="noopener noreferrer" style="color:#475569;text-decoration:underline;">mill.agency</a>
+              </p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+
+  const text = [
+    'Millennium Agency Launchpad',
+    '',
+    ...params.bodyParagraphsText,
+    '',
+    `${params.ctaLabel}: ${params.ctaUrl}`,
+    '',
+    '--',
+    'Millennium Agency | https://mill.agency',
+  ].join('\n');
+
+  return { html, text };
+}
+
+async function sendTransactionalEmail(params: {
+  to: string | string[];
+  subject: string;
+  emailType: string;
+  text: string;
+  html: string;
+  actor?: { uid: string; email?: string; name?: string };
+}): Promise<{ sent: boolean; error?: string }> {
+  const recipients = Array.from(
+    new Set(
+      (Array.isArray(params.to) ? params.to : [params.to])
+        .map((r) => (typeof r === 'string' ? r.trim().toLowerCase() : ''))
+        .filter((r) => r && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(r))
+    )
+  );
+  const recipientSummary = recipients.join(', ') || 'none';
+  const auditActor = params.actor || SYSTEM_EMAIL_ACTOR;
+  const sendGridApiKey = (process.env.SENDGRID_API_KEY || '').trim();
+
+  if (recipients.length === 0) {
+    console.warn(`[SendGrid Skipped] No valid recipients (type=${params.emailType})`);
+    await logServerAudit(
+      'EMAIL_FAILED',
+      `Failed to send ${params.emailType} email to ${recipientSummary}: no valid recipient configured`,
+      auditActor
+    );
+    return { sent: false, error: 'No valid recipient configured' };
+  }
+
+  if (!sendGridApiKey) {
+    console.warn(`[SendGrid Skipped] SENDGRID_API_KEY missing (type=${params.emailType}, to=${recipientSummary})`);
+    await logServerAudit(
+      'EMAIL_FAILED',
+      `Failed to send ${params.emailType} email to ${recipientSummary}: SENDGRID_API_KEY not configured`,
+      auditActor
+    );
+    return { sent: false, error: 'SENDGRID_API_KEY not configured' };
+  }
+
+  const rawFromEmail = (process.env.EMAIL_FROM || '').trim();
+  const rawFromName = (process.env.EMAIL_FROM_NAME || '').trim();
+  const isValidEmailAddress = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
+
+  let fromEmail = 'launchpad@mill.agency';
+  let resolvedFromName = 'Millennium Agency Launchpad';
+
+  if (isValidEmailAddress(rawFromEmail)) {
+    fromEmail = rawFromEmail;
+    if (rawFromName) resolvedFromName = rawFromName;
+  } else if (isValidEmailAddress(rawFromName)) {
+    fromEmail = rawFromName;
+    if (rawFromEmail) resolvedFromName = rawFromEmail;
+    console.warn(
+      '[SendGrid Config Warning] EMAIL_FROM and EMAIL_FROM_NAME appear swapped; using email from EMAIL_FROM_NAME.'
+    );
+  } else {
+    if (rawFromEmail) {
+      console.warn(
+        '[SendGrid Config Warning] EMAIL_FROM is not a valid email address; falling back to launchpad@mill.agency.'
+      );
+    }
+    if (rawFromName) resolvedFromName = rawFromName;
+  }
+
+  const fromName = sanitizeEmailHeaderValue(resolvedFromName, 120);
+  const cleanSubject = sanitizeEmailHeaderValue(params.subject, 240);
+
+  try {
+    const response = await fetch('https://api.sendgrid.com/v3/mail/send', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${sendGridApiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        personalizations: recipients.map((email) => ({
+          to: [{ email }],
+        })),
+        from: {
+          email: fromEmail,
+          name: fromName,
+        },
+        subject: cleanSubject,
+        content: [
+          { type: 'text/plain', value: params.text },
+          { type: 'text/html', value: params.html },
+        ],
+        tracking_settings: {
+          click_tracking: { enable: false, enable_text: false },
+          open_tracking: { enable: false },
+        },
+      }),
+      signal: AbortSignal.timeout(10000),
+    });
+
+    if (response.ok) {
+      await logServerAudit(
+        'EMAIL_SENT',
+        `Sent ${params.emailType} email to ${recipientSummary}`,
+        auditActor
+      );
+      return { sent: true };
+    }
+
+    let reason = `HTTP ${response.status}`;
+    try {
+      const errBody: any = await response.json();
+      const firstErr = Array.isArray(errBody?.errors) ? errBody.errors[0]?.message : undefined;
+      if (typeof firstErr === 'string' && firstErr.trim()) {
+        reason = `${reason}: ${sanitizeEmailHeaderValue(firstErr, 180)}`;
+      }
+    } catch {
+      // Ignore parse failure
+    }
+
+    console.error(`[SendGrid Error] type=${params.emailType} to=${recipientSummary} status=${reason}`);
+    await logServerAudit(
+      'EMAIL_FAILED',
+      `Failed to send ${params.emailType} email to ${recipientSummary} (${reason})`,
+      auditActor
+    );
+    return { sent: false, error: reason };
+  } catch (err: any) {
+    const reason = sanitizeEmailHeaderValue(err?.message || 'Network or timeout error', 180);
+    console.error(`[SendGrid Exception] type=${params.emailType} to=${recipientSummary} error=${reason}`);
+    await logServerAudit(
+      'EMAIL_FAILED',
+      `Failed to send ${params.emailType} email to ${recipientSummary} (${reason})`,
+      auditActor
+    );
+    return { sent: false, error: reason };
+  }
+}
+
+async function sendInviteRequestReceivedEmail(
+  recipientEmail: string,
+  requesterName: string,
+  appBaseUrl: string
+): Promise<{ sent: boolean }> {
+  const firstName = requesterName.trim().split(/\s+/)[0]?.slice(0, 60) || 'there';
+  const bodyLine = `Hi ${firstName}, thanks for your interest in Marketing Launchpad. Our team reviews every request and will email you when your account is ready.`;
+  const bodyHtml = `Hi ${escapeEmailHtml(firstName)}, thanks for your interest in Marketing Launchpad. Our team reviews every request and will email you when your account is ready.`;
+
+  const { html, text } = buildLaunchpadEmail({
+    bodyParagraphsHtml: [bodyHtml],
+    bodyParagraphsText: [bodyLine],
+    ctaLabel: 'Open Launchpad',
+    ctaUrl: appBaseUrl,
+  });
+
+  return sendTransactionalEmail({
+    to: recipientEmail,
+    subject: 'We received your Launchpad request',
+    emailType: 'invite_request_received',
+    text,
+    html,
+  });
+}
+
+async function sendAdminNewInviteRequestEmail(
+  reqDetails: {
+    name: string;
+    email: string;
+    organizationName: string;
+    website: string;
+    notes: string;
+  },
+  appBaseUrl: string
+): Promise<{ sent: boolean }> {
+  const adminRecipients = getAdminNotifyEmails();
+  const safeWebsite = reqDetails.website || 'Not provided';
+  const safeNotes = reqDetails.notes || 'None provided';
+
+  const bodyParagraphsHtml = [
+    'A new invite request was submitted on Marketing Launchpad.',
+    `<strong>Name:</strong> ${escapeEmailHtml(reqDetails.name)}<br />` +
+      `<strong>Email:</strong> ${escapeEmailHtml(reqDetails.email)}<br />` +
+      `<strong>Organization:</strong> ${escapeEmailHtml(reqDetails.organizationName)}<br />` +
+      `<strong>Website:</strong> ${escapeEmailHtml(safeWebsite)}<br />` +
+      `<strong>Notes:</strong> ${escapeEmailHtml(safeNotes).replace(/\r?\n/g, '<br />')}`,
+  ];
+
+  const bodyParagraphsText = [
+    'A new invite request was submitted on Marketing Launchpad.',
+    `Name: ${reqDetails.name}\nEmail: ${reqDetails.email}\nOrganization: ${reqDetails.organizationName}\nWebsite: ${safeWebsite}\nNotes: ${safeNotes}`,
+  ];
+
+  const { html, text } = buildLaunchpadEmail({
+    bodyParagraphsHtml,
+    bodyParagraphsText,
+    ctaLabel: 'Review in Admin Portal',
+    ctaUrl: `${appBaseUrl}/?view=admin&adminTab=invites`,
+  });
+
+  return sendTransactionalEmail({
+    to: adminRecipients,
+    subject: `New Launchpad invite request: ${sanitizeEmailHeaderValue(reqDetails.organizationName, 120)}`,
+    emailType: 'admin_new_invite_request',
+    text,
+    html,
+  });
+}
+
+async function sendAccessApprovedEmail(
+  recipientEmail: string,
+  inviteId: string,
+  expiresAt: string | null | undefined,
+  appBaseUrl: string,
+  actor: { uid: string; email?: string; name?: string }
+): Promise<{ sent: boolean }> {
+  const inviteUrl = `${appBaseUrl}/invite/${encodeURIComponent(inviteId)}`;
+  const mainLineText = `Your account is ready. Sign in with Google using ${recipientEmail} to get started.`;
+  const mainLineHtml = `Your account is ready. Sign in with Google using <strong>${escapeEmailHtml(recipientEmail)}</strong> to get started.`;
+
+  const bodyParagraphsText = [mainLineText];
+  const bodyParagraphsHtml = [mainLineHtml];
+
+  if (expiresAt) {
+    const formattedDate = formatEmailDate(expiresAt);
+    bodyParagraphsText.push(`This invitation expires on ${formattedDate}.`);
+    bodyParagraphsHtml.push(`This invitation expires on ${escapeEmailHtml(formattedDate)}.`);
+  }
+
+  const { html, text } = buildLaunchpadEmail({
+    bodyParagraphsHtml,
+    bodyParagraphsText,
+    ctaLabel: 'Open Launchpad',
+    ctaUrl: inviteUrl,
+  });
+
+  return sendTransactionalEmail({
+    to: recipientEmail,
+    subject: 'Your Marketing Launchpad access is ready',
+    emailType: 'access_approved',
+    text,
+    html,
+    actor,
+  });
+}
+
+async function sendTeamInviteEmail(
+  recipientEmail: string,
+  inviterName: string,
+  teamName: string,
+  appBaseUrl: string,
+  actor: { uid: string; email?: string; name?: string }
+): Promise<{ sent: boolean }> {
+  const textLine = `${inviterName} invited you to join ${teamName} on Marketing Launchpad. Sign in with Google using ${recipientEmail} to accept.`;
+  const htmlLine = `<strong>${escapeEmailHtml(inviterName)}</strong> invited you to join <strong>${escapeEmailHtml(teamName)}</strong> on Marketing Launchpad. Sign in with Google using <strong>${escapeEmailHtml(recipientEmail)}</strong> to accept.`;
+
+  const { html, text } = buildLaunchpadEmail({
+    bodyParagraphsHtml: [htmlLine],
+    bodyParagraphsText: [textLine],
+    ctaLabel: 'View Invitation',
+    ctaUrl: appBaseUrl,
+  });
+
+  return sendTransactionalEmail({
+    to: recipientEmail,
+    subject: `${sanitizeEmailHeaderValue(inviterName, 80)} invited you to join ${sanitizeEmailHeaderValue(teamName, 80)} on Launchpad`,
+    emailType: 'team_invite',
+    text,
+    html,
+    actor,
+  });
+}
+
 const CLIENT_ALLOWED_AUDIT_ACTIONS = new Set([
   'OUTPUT_SAVED',
   'PROFILE_CONFIGURED',
@@ -1094,6 +1528,7 @@ export async function handleHealthCheck(): Promise<{ status: number; data: any }
       status: 'ok',
       geminiAvailable: !!(process.env.GEMINI_API_KEY || apiKey),
       firebaseConfigured: true,
+      emailConfigured: Boolean((process.env.SENDGRID_API_KEY || '').trim()),
       inviteOnlyMode,
       timestamp: new Date().toISOString(),
     },
@@ -1692,7 +2127,8 @@ export async function handleCreateInvite(
   try {
     const verified = await requireSuperAdmin(authHeader);
 
-    const { email, note, expiresAt } = body || {};
+    const { email, note, expiresAt, sendEmail } = body || {};
+    const shouldSendEmail = sendEmail !== false;
     const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
     if (!cleanEmail || cleanEmail.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       return { status: 400, data: { error: 'Valid email address is required' } };
@@ -1730,7 +2166,26 @@ export async function handleCreateInvite(
       verified
     );
 
-    return { status: 200, data: { invite: inviteData } };
+    let emailSent = false;
+    if (shouldSendEmail) {
+      const emailResult = await sendAccessApprovedEmail(
+        cleanEmail,
+        inviteData.id,
+        parsedExpiresAt,
+        getAppBaseUrl(),
+        verified
+      );
+      emailSent = emailResult.sent;
+    }
+
+    return {
+      status: 200,
+      data: {
+        invite: inviteData,
+        emailSent,
+        emailSkipped: !shouldSendEmail,
+      },
+    };
   } catch (err: any) {
     return handleServerError('Create Invite Error', err, 500);
   }
@@ -2077,7 +2532,7 @@ export async function handleCreateInviteRequest(
     const rateLimitRef = adminDb.collection('rateLimits').doc(`invite_ip_${ipHash}`);
     const existingEmailQuery = adminDb.collection('inviteRequests').where('email', '==', email);
 
-    await adminDb.runTransaction(async (tx) => {
+    const createdNewRequest = await adminDb.runTransaction(async (tx) => {
       const [rateSnap, existingSnap] = await Promise.all([
         tx.get(rateLimitRef),
         tx.get(existingEmailQuery),
@@ -2112,8 +2567,18 @@ export async function handleCreateInviteRequest(
           createdAt: nowIso,
           updatedAt: nowIso,
         });
+        return true;
       }
+      return false;
     });
+
+    if (createdNewRequest) {
+      const appBaseUrl = getAppBaseUrl();
+      await Promise.allSettled([
+        sendInviteRequestReceivedEmail(email, name, appBaseUrl),
+        sendAdminNewInviteRequestEmail({ name, email, organizationName, website, notes }, appBaseUrl),
+      ]);
+    }
 
     return {
       status: 200,
@@ -2198,7 +2663,22 @@ export async function handleApproveInviteRequest(
       logServerAudit('INVITE_REQUEST_APPROVED', `Approved invite request for ${email}${orgLabel}`, verified),
     ]);
 
-    return { status: 200, data: { request: updatedRequest, invite: inviteData } };
+    const emailResult = await sendAccessApprovedEmail(
+      email,
+      inviteData.id,
+      null,
+      getAppBaseUrl(),
+      verified
+    );
+
+    return {
+      status: 200,
+      data: {
+        request: updatedRequest,
+        invite: inviteData,
+        emailSent: emailResult.sent,
+      },
+    };
   } catch (err: any) {
     return handleServerError('Approve Invite Request Error', err, 500);
   }
@@ -3173,7 +3653,20 @@ export async function handleCreateTeamInvite(
       verified.uid
     );
 
-    return { status: 200, data: { invite: inviteData } };
+    const inviterName =
+      (typeof userData.name === 'string' && userData.name.trim()) ||
+      (typeof verified.name === 'string' && verified.name.trim()) ||
+      (verified.email ? verified.email.split('@')[0] : 'A teammate');
+
+    const emailResult = await sendTeamInviteEmail(
+      cleanEmail,
+      inviterName,
+      org.name || 'your team',
+      getAppBaseUrl(),
+      verified
+    );
+
+    return { status: 200, data: { invite: inviteData, emailSent: emailResult.sent } };
   } catch (err: any) {
     return handleServerError('Create Team Invite Error', err, 500);
   }

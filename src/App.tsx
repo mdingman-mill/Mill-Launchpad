@@ -43,6 +43,22 @@ export default function App() {
   const [accountTabRequest, setAccountTabRequest] = useState<
     { tab: 'plan' | 'teams' | 'activity' | 'profile' | 'billing' | 'team' | 'danger'; edit?: boolean; key: number } | undefined
   >(undefined);
+  const [adminTabRequest, setAdminTabRequest] = useState<
+    {
+      tab:
+        | 'dashboard'
+        | 'users'
+        | 'organizations'
+        | 'invites'
+        | 'billing'
+        | 'access'
+        | 'plans'
+        | 'tools'
+        | 'audit'
+        | 'settings';
+      key: number;
+    } | undefined
+  >(undefined);
   const [pendingToolLaunch, setPendingToolLaunch] = useState<{
     toolId: string;
     inputs: Record<string, string>;
@@ -138,6 +154,37 @@ export default function App() {
 
     return () => unsubscribe();
   }, []);
+
+  useEffect(() => {
+    if (!currentUser || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const viewParam = params.get('view');
+    const adminTabParam = params.get('adminTab');
+    if (viewParam === 'admin' && currentUser.role === 'super_admin') {
+      const validTabs = new Set([
+        'dashboard',
+        'users',
+        'organizations',
+        'invites',
+        'billing',
+        'access',
+        'plans',
+        'tools',
+        'audit',
+        'settings',
+      ]);
+      if (adminTabParam && validTabs.has(adminTabParam)) {
+        setAdminTabRequest({ tab: adminTabParam as any, key: Date.now() });
+      }
+      setOnboardingOpen(false);
+      setActiveView('admin');
+      params.delete('view');
+      params.delete('adminTab');
+      const nextSearch = params.toString();
+      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+      window.history.replaceState({}, '', nextUrl);
+    }
+  }, [currentUser]);
 
   const handleGoogleSignIn = async () => {
     try {
@@ -400,6 +447,7 @@ export default function App() {
               <AdminPanel
                 currentUser={currentUser}
                 inviteOnlyMode={platformSettings.inviteOnlyMode}
+                requestedTab={adminTabRequest}
                 onPlatformSettingsChanged={setPlatformSettings}
                 onViewReceipt={(inv) => setActiveReceipt(inv)}
               />
