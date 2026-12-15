@@ -1,7 +1,8 @@
-import React from 'react';
-import { User, Plan, PlanId } from '../types';
+import React, { useRef } from 'react';
+import { User, PlanId } from '../types';
 import { billingService } from '../services/billingService';
 import { Check, Sparkles, X, ShieldCheck, Zap, Lock } from 'lucide-react';
+import { useModalFocusTrap } from '../utils/useModalFocusTrap';
 
 interface UpgradeModalProps {
   user: User;
@@ -20,18 +21,34 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
   onSelectPlan,
   reason = 'upgrade_click',
 }) => {
-  if (!isOpen || inviteOnlyMode) return null;
+  const modalRef = useRef<HTMLDivElement>(null);
+  const modalVisible = isOpen && !inviteOnlyMode;
+
+  useModalFocusTrap({
+    isOpen: modalVisible,
+    onClose,
+    dialogRef: modalRef,
+  });
+
+  if (!modalVisible) return null;
 
   const plans = billingService.getPlans().filter((p) => p.id !== 'complimentary');
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-xs overflow-y-auto">
-      <div className="relative w-full max-w-4xl bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden my-8 animate-in fade-in zoom-in-95 duration-200">
+      <div
+        ref={modalRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="upgrade-modal-title"
+        tabIndex={-1}
+        className="relative w-full max-w-4xl bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden my-8 animate-in fade-in zoom-in-95 duration-200 focus:outline-none"
+      >
         <button
           type="button"
           onClick={onClose}
           aria-label="Close plans modal"
-          className="absolute top-5 right-5 p-2 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors z-10"
+          className="absolute top-5 right-5 p-2 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors z-10 cursor-pointer"
         >
           <X className="w-5 h-5" />
         </button>
@@ -50,7 +67,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
             <span>Marketing Launchpad by Millennium Agency Plans</span>
           </div>
 
-          <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 font-heading">
+          <h2 id="upgrade-modal-title" className="text-2xl sm:text-3xl font-extrabold text-slate-900 font-heading">
             Upgrade Your Marketing Capabilities
           </h2>
           <p className="text-sm text-slate-600 max-w-xl mx-auto mt-2">

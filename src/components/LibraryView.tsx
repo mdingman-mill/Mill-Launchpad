@@ -1,8 +1,10 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { User, Organization, SavedOutput, TeamMember, TeamSummary } from '../types';
 import { dataService } from '../services/dataService';
 import { FormattedOutput } from './FormattedOutput';
-import { copyFormattedOutput, renderMarkdownToHtml } from '../utils/exportFormatting';
+import { copyFormattedOutput } from '../utils/exportFormatting';
+import { exportMarkdownToDocx } from '../utils/docxExport';
+import { useModalFocusTrap } from '../utils/useModalFocusTrap';
 import {
   Bookmark,
   Search,
@@ -56,6 +58,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [modalCopyTeamOpen, setModalCopyTeamOpen] = useState(false);
   const [copyingToTeamId, setCopyingToTeamId] = useState<string | null>(null);
   const [copyErrorBanner, setCopyErrorBanner] = useState<string | null>(null);
+  const modalRef = useRef<HTMLDivElement>(null);
+  const modalTriggerRef = useRef<HTMLElement | null>(null);
 
   const activeOrgId = organization?.id || user.organizationId || `org_${user.id}`;
   const otherTeams = useMemo(
@@ -188,7 +192,13 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     setSelectedMemberFilter('All');
   };
 
-  const handleOpenModal = (item: SavedOutput, startEditing = false) => {
+  const handleOpenModal = (
+    item: SavedOutput,
+    startEditing = false,
+    triggerEl?: HTMLElement | null
+  ) => {
+    modalTriggerRef.current =
+      triggerEl || (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     setSelectedOutput(item);
     setEditTitle(item.title);
     setEditContent(item.content);
@@ -202,6 +212,19 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     setIsEditing(false);
     setModalCopyTeamOpen(false);
   };
+
+  useModalFocusTrap({
+    isOpen: Boolean(selectedOutput),
+    onClose: () => {
+      if (modalCopyTeamOpen) {
+        setModalCopyTeamOpen(false);
+      } else {
+        handleCloseModal();
+      }
+    },
+    dialogRef: modalRef,
+    triggerElement: modalTriggerRef.current,
+  });
 
   const handleSaveEdit = () => {
     if (!selectedOutput || !canEditOrDelete(selectedOutput)) return;
@@ -281,59 +304,19 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     URL.revokeObjectURL(url);
   };
 
-  const escapeHtml = (unsafe: string) =>
-    unsafe
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
-
-  const handleExportDocx = (item: SavedOutput) => {
-    const safeTitle = escapeHtml(item.title);
-    const safeTool = escapeHtml(item.toolName);
-    const safeOrg = escapeHtml(organization?.name || user.organizationProfile?.orgName || 'Client');
-    const formattedBodyHtml = renderMarkdownToHtml(item.content);
-    const htmlContent = `
-      <!DOCTYPE html>
-      <html>
-      <head>
-        <meta charset="utf-8">
-        <title>${safeTitle}</title>
-        <style>
-          body { font-family: Calibri, Arial, sans-serif; line-height: 1.6; color: #111; padding: 40px; }
-          h1 { font-size: 22pt; font-weight: bold; color: #0f172a; margin-top: 24px; margin-bottom: 10px; }
-          h2 { font-size: 16pt; font-weight: bold; color: #0f172a; margin-top: 22px; margin-bottom: 8px; }
-          h3 { font-size: 13pt; font-weight: bold; color: #0f172a; margin-top: 16px; margin-bottom: 6px; }
-          p { margin-top: 0; margin-bottom: 12px; }
-          ul, ol { margin-top: 8px; margin-bottom: 12px; padding-left: 24px; }
-          li { margin-bottom: 4px; }
-          blockquote { border-left: 3px solid #e11d48; margin: 14px 0; padding-left: 16px; color: #475569; font-style: italic; }
-          hr { border: none; border-top: 1px solid #cbd5e1; margin: 18px 0; }
-          table { width: 100%; border-collapse: collapse; margin: 14px 0; }
-          th, td { border: 1px solid #cbd5e1; padding: 8px 10px; text-align: left; vertical-align: top; }
-          th { background-color: #f8fafc; font-weight: bold; }
-          .footer { margin-top: 40px; font-size: 11px; color: #94a3b8; border-top: 1px solid #e2e8f0; padding-top: 12px; }
-        </style>
-      </head>
-      <body>
-        <h1>${safeTitle}</h1>
-        <p><em>Generated with Marketing Launchpad by Millennium Agency (${safeTool}) on ${new Date(item.createdAt).toLocaleDateString()}</em></p>
-        <hr/>
-        <div>${formattedBodyHtml}</div>
-        <div class="footer">
-          Generated for ${safeOrg} with Marketing Launchpad by Millennium Agency • https://mill.agency
-        </div>
-      </body>
-      </html>
-    `;
-    const blob = new Blob([htmlContent], { type: 'application/msword' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${item.title.replace(/[^a-z0-9]/gi, '_').toLowerCase()}.docx`;
-    a.click();
-    URL.revokeObjectURL(url);
+  const handleExportDocx = async (item: SavedOutput) => {
+    const orgName = organization?.name || user.organizationProfile?.orgName || 'Client';
+    try {
+      await exportMarkdownToDocx({
+        title: item.title,
+        organizationName: orgName,
+        toolName: item.toolName,
+        createdAt: item.createdAt,
+        markdown: item.content,
+      });
+    } catch (err) {
+      console.error('Word export failed:', err);
+    }
   };
 
   return (
@@ -536,8 +519,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 {/* Action Toolbar */}
                 <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
                   <button
-                    onClick={() => handleOpenModal(item, false)}
-                    className="text-xs font-bold text-rose-600 hover:text-rose-700 flex items-center gap-1"
+                    type="button"
+                    onClick={(e) => handleOpenModal(item, false, e.currentTarget)}
+                    className="text-xs font-bold text-rose-600 hover:text-rose-700 flex items-center gap-1 cursor-pointer"
                   >
                     <span>View Full</span>
                     <ExternalLink className="w-3 h-3" />
@@ -604,8 +588,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
                     {modifiable && (
                       <button
-                        onClick={() => handleOpenModal(item, true)}
-                        className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors"
+                        type="button"
+                        onClick={(e) => handleOpenModal(item, true, e.currentTarget)}
+                        className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors cursor-pointer"
                         title="Edit item"
                       >
                         <Edit2 className="w-3.5 h-3.5" />
@@ -648,7 +633,15 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       {/* Full Detail / Edit Modal */}
       {selectedOutput && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs overflow-y-auto">
-          <div className="relative w-full max-w-3xl bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden my-8 animate-in fade-in zoom-in-95 duration-200 flex flex-col max-h-[85vh]">
+          <div
+            ref={modalRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={isEditing ? undefined : 'library-modal-title'}
+            aria-label={isEditing ? selectedOutput.title : undefined}
+            tabIndex={-1}
+            className="relative w-full max-w-3xl bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden my-8 animate-in fade-in zoom-in-95 duration-200 flex flex-col max-h-[85vh] focus:outline-none"
+          >
             <div className="p-5 sm:p-6 bg-slate-900 text-white flex items-start justify-between gap-4 border-b border-slate-800">
               <div className="flex-1 min-w-0">
                 <span className="text-[10px] uppercase tracking-wider font-bold text-rose-400">
@@ -657,6 +650,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 {isEditing ? (
                   <input
                     type="text"
+                    aria-label="Deliverable title"
                     value={editTitle}
                     onChange={(e) => setEditTitle(e.target.value)}
                     maxLength={300}
@@ -664,7 +658,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     placeholder="Deliverable title"
                   />
                 ) : (
-                  <h2 className="text-lg sm:text-xl font-bold font-heading">{selectedOutput.title}</h2>
+                  <h2 id="library-modal-title" className="text-lg sm:text-xl font-bold font-heading">
+                    {selectedOutput.title}
+                  </h2>
                 )}
                 <p className="text-xs text-slate-400 mt-1">
                   Saved by <strong className="text-slate-200">{getAuthorName(selectedOutput)}</strong> on{' '}

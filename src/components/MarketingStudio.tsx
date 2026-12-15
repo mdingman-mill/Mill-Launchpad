@@ -4,7 +4,8 @@ import { dataService } from '../services/dataService';
 import { billingService } from '../services/billingService';
 import { authService } from '../services/authService';
 import { FormattedOutput } from './FormattedOutput';
-import { copyFormattedOutput, renderMarkdownToHtml } from '../utils/exportFormatting';
+import { copyFormattedOutput } from '../utils/exportFormatting';
+import { exportMarkdownToDocx } from '../utils/docxExport';
 import {
   Sparkles,
   Zap,
@@ -35,6 +36,8 @@ interface MarketingStudioProps {
   user: User;
   organization?: Organization | null;
   inviteOnlyMode?: boolean;
+  selectedToolId?: string | null;
+  onSelectToolId?: (toolId: string | null) => void;
   initialToolLaunch?: { toolId: string; inputs: Record<string, string>; key: number } | null;
   onClearInitialToolLaunch?: () => void;
   onUsageUpdated: (
@@ -62,6 +65,8 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
   user,
   organization,
   inviteOnlyMode = false,
+  selectedToolId,
+  onSelectToolId,
   initialToolLaunch,
   onClearInitialToolLaunch,
   onUsageUpdated,
@@ -74,7 +79,15 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
   const tools = dataService.getTools();
 
   // Navigation state: either viewing all tool cards ('catalog') or working inside a tool ('workspace')
-  const [activeToolId, setActiveToolId] = useState<string | null>(null);
+  const [activeToolId, setActiveToolId] = useState<string | null>(() => {
+    if (initialToolLaunch?.toolId && tools.some((t) => t.id === initialToolLaunch.toolId)) {
+      return initialToolLaunch.toolId;
+    }
+    if (selectedToolId && tools.some((t) => t.id === selectedToolId)) {
+      return selectedToolId;
+    }
+    return null;
+  });
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -168,24 +181,51 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
     }
   }, [organization?.id, user.organizationId]);
 
+  const initializeToolWorkspace = (tool: ToolDefinition, presetInputs?: Record<string, string>) => {
+    const initial: Record<string, string> = {};
+    tool.fields.forEach((f) => {
+      initial[f.key] =
+        presetInputs?.[f.key] ?? f.defaultValue ?? (f.type === 'select' ? f.options?.[0] || '' : '');
+    });
+    setToolInputs(initial);
+    setOutput('');
+    setIsEditingOutput(false);
+    setOutputTitle(`${user.organizationProfile?.orgName || organization?.name || 'Org'} ${tool.name}`);
+    setModelUsed(null);
+    setError(null);
+    setSavedSuccess(false);
+    setMobileTab('inputs');
+  };
+
+  useEffect(() => {
+    if (initialToolLaunch) return;
+    if (selectedToolId === undefined) return;
+    const validTarget = selectedToolId ? tools.find((t) => t.id === selectedToolId) || null : null;
+    const nextId = validTarget ? validTarget.id : null;
+    if (nextId !== activeToolId) {
+      setActiveToolId(nextId);
+      if (validTarget) {
+        initializeToolWorkspace(validTarget);
+      } else {
+        setError(null);
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, [selectedToolId]);
+
+  useEffect(() => {
+    if (activeTool && Object.keys(toolInputs).length === 0) {
+      initializeToolWorkspace(activeTool, initialToolLaunch?.inputs);
+    }
+  }, []);
+
   useEffect(() => {
     if (!initialToolLaunch) return;
     const matchedTool = tools.find((t) => t.id === initialToolLaunch.toolId);
     if (matchedTool) {
       setActiveToolId(matchedTool.id);
-      const initial: Record<string, string> = {};
-      matchedTool.fields.forEach((f) => {
-        initial[f.key] =
-          initialToolLaunch.inputs?.[f.key] ?? f.defaultValue ?? (f.type === 'select' ? f.options?.[0] || '' : '');
-      });
-      setToolInputs(initial);
-      setOutput('');
-      setIsEditingOutput(false);
-      setOutputTitle(`${user.organizationProfile?.orgName || organization?.name || 'Org'} ${matchedTool.name}`);
-      setModelUsed(null);
-      setError(null);
-      setSavedSuccess(false);
-      setMobileTab('inputs');
+      initializeToolWorkspace(matchedTool, initialToolLaunch.inputs);
+      onSelectToolId?.(matchedTool.id);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
     onClearInitialToolLaunch?.();
@@ -194,17 +234,15 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
   // Select tool and prepare workspace
   const handleSelectTool = (tool: ToolDefinition) => {
     setActiveToolId(tool.id);
-    const initial: Record<string, string> = {};
-    tool.fields.forEach((f) => {
-      initial[f.key] = f.defaultValue || (f.type === 'select' ? f.options?.[0] || '' : '');
-    });
-    setToolInputs(initial);
-    setOutput('');
-    setIsEditingOutput(false);
-    setOutputTitle(`${user.organizationProfile?.orgName || 'Org'} ${tool.name}`);
-    setModelUsed(null);
+    initializeToolWorkspace(tool);
+    onSelectToolId?.(tool.id);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleBackToAllTools = () => {
+    setActiveToolId(null);
     setError(null);
-    setMobileTab('inputs');
+    onSelectToolId?.(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -493,60 +531,20 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
     URL.revokeObjectURL(url);
   };
 
-  const escapeHtml = (unsafe: string) =>
-    unsafe
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
-
-  const handleExportDocx = () => {
+  const handleExportDocx = async () => {
     if (!output || !activeTool) return;
-    const safeTitle = escapeHtml(outputTitle);
-    const safeTool = escapeHtml(activeTool.name);
-    const safeOrg = escapeHtml(user.organizationProfile?.orgName || 'Client');
-    const formattedBodyHtml = renderMarkdownToHtml(output);
-    const htmlContent = `
-      <!DOCTYPE html>
-      <html>
-      <head>
-        <meta charset="utf-8">
-        <title>${safeTitle}</title>
-        <style>
-          body { font-family: Calibri, Arial, sans-serif; line-height: 1.6; color: #0f172a; padding: 40px; }
-          h1 { font-size: 22pt; font-weight: bold; color: #0f172a; margin-top: 24px; margin-bottom: 10px; }
-          h2 { font-size: 16pt; font-weight: bold; color: #0f172a; margin-top: 22px; margin-bottom: 8px; }
-          h3 { font-size: 13pt; font-weight: bold; color: #0f172a; margin-top: 16px; margin-bottom: 6px; }
-          p { margin-top: 0; margin-bottom: 10px; }
-          ul, ol { margin-top: 8px; margin-bottom: 12px; padding-left: 24px; }
-          li { margin-bottom: 4px; }
-          blockquote { border-left: 3px solid #e11d48; padding-left: 14px; margin: 14px 0; color: #475569; font-style: italic; }
-          hr { border: none; border-top: 1px solid #cbd5e1; margin: 18px 0; }
-          table { width: 100%; border-collapse: collapse; margin: 14px 0; }
-          th, td { border: 1px solid #cbd5e1; padding: 8px 10px; text-align: left; vertical-align: top; }
-          th { background-color: #f8fafc; font-weight: bold; }
-          .footer { margin-top: 40px; font-size: 11px; color: #94a3b8; border-top: 1px solid #e2e8f0; padding-top: 12px; }
-        </style>
-      </head>
-      <body>
-        <h1>${safeTitle}</h1>
-        <p><em>Generated with Marketing Launchpad by Millennium Agency (${safeTool}) for ${safeOrg}</em></p>
-        <hr/>
-        <div>${formattedBodyHtml}</div>
-        <div class="footer">
-          Generated for ${safeOrg} with Marketing Launchpad by Millennium Agency • https://mill.agency
-        </div>
-      </body>
-      </html>
-    `;
-    const blob = new Blob([htmlContent], { type: 'application/msword' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${outputTitle.replace(/[^a-z0-9]/gi, '_').toLowerCase()}.docx`;
-    a.click();
-    URL.revokeObjectURL(url);
+    const orgName = organization?.name || user.organizationProfile?.orgName || 'Client';
+    try {
+      await exportMarkdownToDocx({
+        title: outputTitle,
+        organizationName: orgName,
+        toolName: activeTool.name,
+        markdown: output,
+      });
+    } catch (err) {
+      console.error('Word export failed:', err);
+      setError('Failed to export Word document. Please try again.');
+    }
   };
 
   // Filter tools for the catalog view
@@ -575,8 +573,8 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
           <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               <button
-                onClick={() => setActiveToolId(null)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-bold text-slate-700 transition-colors"
+                onClick={handleBackToAllTools}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-bold text-slate-700 transition-colors cursor-pointer"
                 title="Return to full tool catalog"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
@@ -1177,66 +1175,94 @@ export const MarketingStudio: React.FC<MarketingStudioProps> = ({
           </div>
 
           {/* All Marketing Tools Cards */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {filteredTools.map((tool) => (
-              <article
-                key={tool.id}
-                className="relative bg-white rounded-2xl p-6 border border-slate-200 hover:border-slate-400/80 shadow-xs hover:shadow-md transition-all flex flex-col justify-between group"
-              >
-                <div>
-                  <div className="flex items-center justify-between gap-2 mb-3">
-                    <div className="flex items-center gap-1.5 text-xs font-bold text-slate-500">
-                      {CATEGORY_ICONS[tool.category]}
-                      <span>{tool.category}</span>
-                    </div>
-
-                    {tool.forOrgType && (
-                      <span
-                        className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border whitespace-nowrap ${
-                          tool.forOrgType === 'Nonprofit'
-                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                            : 'bg-indigo-50 text-indigo-800 border-indigo-200'
-                        }`}
-                      >
-                        {tool.forOrgType === 'Nonprofit' ? 'For Nonprofits' : 'For Startups'}
-                      </span>
-                    )}
-                  </div>
-
-                  <h3 className="text-lg font-bold text-slate-900 group-hover:text-rose-600 transition-colors font-heading">
-                    {tool.name}
-                  </h3>
-
-                  <p className="text-xs text-slate-600 mt-2 leading-relaxed">
-                    {tool.description}
-                  </p>
-
-                  {/* Why this matters */}
-                  <div className="mt-4 p-3 rounded-xl bg-amber-50/70 border border-amber-200/60 text-[11px] text-amber-950 flex items-start gap-2">
-                    <Lightbulb className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
-                    <div>
-                      <strong className="font-semibold text-amber-950">Why this matters:</strong>{' '}
-                      <span>{tool.whyThisMatters}</span>
-                    </div>
-                  </div>
+          <div className="min-h-[560px] md:min-h-[680px] lg:min-h-[820px]">
+            {filteredTools.length === 0 ? (
+              <div className="bg-white rounded-2xl border border-slate-200 p-10 sm:p-12 text-center flex flex-col items-center justify-center min-h-[420px] shadow-xs">
+                <div className="w-12 h-12 rounded-2xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400 mb-4">
+                  <Search className="w-5 h-5" />
                 </div>
-
-                <div className="mt-6 pt-4 border-t border-slate-100 flex items-center justify-between">
-                  <span className="text-[11px] text-slate-400 font-medium">
-                    {tool.fields.length} guided inputs
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => handleSelectTool(tool)}
-                    aria-label={`Open ${tool.name} in Studio`}
-                    className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 group-hover:text-rose-600 transition-colors rounded-lg px-2 py-1 -mr-2 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-2 after:content-[''] after:absolute after:inset-0"
+                <p className="text-base font-bold text-slate-900 font-heading">
+                  {searchQuery.trim()
+                    ? `No tools match '${searchQuery.trim()}'.`
+                    : 'No tools match the selected category.'}
+                </p>
+                <p className="text-xs text-slate-500 mt-1.5 max-w-md">
+                  Try a different keyword or clear the search filter to browse all marketing tools.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setSelectedCategory('All');
+                  }}
+                  className="mt-5 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition-colors shadow-xs cursor-pointer"
+                >
+                  Clear search
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                {filteredTools.map((tool) => (
+                  <article
+                    key={tool.id}
+                    className="relative bg-white rounded-2xl p-6 border border-slate-200 hover:border-slate-400/80 shadow-xs hover:shadow-md transition-all flex flex-col justify-between group"
                   >
-                    <span>Open in Studio</span>
-                    <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
-                  </button>
-                </div>
-              </article>
-            ))}
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-3">
+                        <div className="flex items-center gap-1.5 text-xs font-bold text-slate-500">
+                          {CATEGORY_ICONS[tool.category]}
+                          <span>{tool.category}</span>
+                        </div>
+
+                        {tool.forOrgType && (
+                          <span
+                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border whitespace-nowrap ${
+                              tool.forOrgType === 'Nonprofit'
+                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                : 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                            }`}
+                          >
+                            {tool.forOrgType === 'Nonprofit' ? 'For Nonprofits' : 'For Startups'}
+                          </span>
+                        )}
+                      </div>
+
+                      <h3 className="text-lg font-bold text-slate-900 group-hover:text-rose-600 transition-colors font-heading">
+                        {tool.name}
+                      </h3>
+
+                      <p className="text-xs text-slate-600 mt-2 leading-relaxed">
+                        {tool.description}
+                      </p>
+
+                      {/* Why this matters */}
+                      <div className="mt-4 p-3 rounded-xl bg-amber-50/70 border border-amber-200/60 text-[11px] text-amber-950 flex items-start gap-2">
+                        <Lightbulb className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                        <div>
+                          <strong className="font-semibold text-amber-950">Why this matters:</strong>{' '}
+                          <span>{tool.whyThisMatters}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="mt-6 pt-4 border-t border-slate-100 flex items-center justify-between">
+                      <span className="text-[11px] text-slate-400 font-medium">
+                        {tool.fields.length} guided inputs
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleSelectTool(tool)}
+                        aria-label={`Open ${tool.name} in Studio`}
+                        className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 group-hover:text-rose-600 transition-colors rounded-lg px-2 py-1 -mr-2 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-2 after:content-[''] after:absolute after:inset-0"
+                      >
+                        <span>Open in Studio</span>
+                        <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
+                      </button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}

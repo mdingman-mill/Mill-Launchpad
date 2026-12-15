@@ -4449,6 +4449,275 @@ export async function handleAdminRemoveOrgMember(
   }
 }
 
+function getBillingPeriodStartFromResetDate(billingResetDate?: string): {
+  periodStartMs: number;
+  periodStartIso: string;
+  effectiveResetDate: string;
+} {
+  const now = new Date();
+  const todayStr = now.toISOString().split('T')[0];
+  const defaultNextReset = getNextMonthFirstDay(now);
+
+  if (billingResetDate && /^\d{4}-\d{2}-\d{2}$/.test(billingResetDate) && billingResetDate > todayStr) {
+    const [y, m, d] = billingResetDate.split('-').map(Number);
+    const startDate = new Date(Date.UTC(y, m - 2, d, 0, 0, 0, 0));
+    if (!Number.isNaN(startDate.getTime())) {
+      return {
+        periodStartMs: startDate.getTime(),
+        periodStartIso: startDate.toISOString(),
+        effectiveResetDate: billingResetDate,
+      };
+    }
+  }
+
+  const currentMonthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1, 0, 0, 0, 0));
+  return {
+    periodStartMs: currentMonthStart.getTime(),
+    periodStartIso: currentMonthStart.toISOString(),
+    effectiveResetDate: defaultNextReset,
+  };
+}
+
+function parseHistoryCreatedAtMs(createdAt: unknown): number {
+  if (!createdAt) return NaN;
+  if (typeof (createdAt as any)?.toDate === 'function') {
+    return (createdAt as any).toDate().getTime();
+  }
+  if (typeof createdAt === 'string' || typeof createdAt === 'number') {
+    const ms = new Date(createdAt).getTime();
+    return Number.isNaN(ms) ? NaN : ms;
+  }
+  return NaN;
+}
+
+async function computeOrganizationPeriodUsage(orgDocSnap: FirebaseFirestore.DocumentSnapshot): Promise<{
+  orgId: string;
+  orgName: string;
+  ownerId: string;
+  memberIds: string[];
+  prevOrgUsage: number;
+  newOrgUsage: number;
+  effectiveResetDate: string;
+  periodStartIso: string;
+  memberCounts: Map<string, number>;
+}> {
+  const rawOrgData = orgDocSnap.data() || {};
+  const normalized = normalizeOrganizationRecord(orgDocSnap.id, rawOrgData);
+  const { periodStartMs, periodStartIso, effectiveResetDate } = getBillingPeriodStartFromResetDate(
+    normalized.billingResetDate
+  );
+
+  const historySnap = await adminDb
+    .collection('organizations')
+    .doc(orgDocSnap.id)
+    .collection('history')
+    .get();
+
+  let newOrgUsage = 0;
+  const memberCounts = new Map<string, number>();
+
+  for (const hDoc of historySnap.docs) {
+    const hData = hDoc.data() || {};
+    const createdMs = parseHistoryCreatedAtMs(hData.createdAt);
+    if (Number.isNaN(createdMs) || createdMs < periodStartMs) {
+      continue;
+    }
+    newOrgUsage += 1;
+    const authorId = typeof hData.userId === 'string' ? hData.userId : '';
+    if (authorId) {
+      memberCounts.set(authorId, (memberCounts.get(authorId) || 0) + 1);
+    }
+  }
+
+  return {
+    orgId: orgDocSnap.id,
+    orgName: normalized.name || orgDocSnap.id,
+    ownerId: normalized.ownerId || '',
+    memberIds: normalized.memberIds,
+    prevOrgUsage: Number(rawOrgData.generationsUsedThisMonth || 0),
+    newOrgUsage,
+    effectiveResetDate,
+    periodStartIso,
+    memberCounts,
+  };
+}
+
+// A4. Super admin recalculate usage for a single organization from history records in current billing period
+export async function handleAdminRecalculateOrgUsage(
+  authHeader: string | null | undefined,
+  orgId?: string
+): Promise<{ status: number; data: any }> {
+  try {
+    const verified = await requireSuperAdmin(authHeader);
+    if (!isValidFirestoreId(orgId)) {
+      return { status: 400, data: { error: 'Valid Organization ID is required.' } };
+    }
+
+    const orgRef = adminDb.collection('organizations').doc(orgId);
+    const orgSnap = await orgRef.get();
+    if (!orgSnap.exists) {
+      return { status: 404, data: { error: 'Organization not found.' } };
+    }
+
+    const computed = await computeOrganizationPeriodUsage(orgSnap);
+    const now = new Date().toISOString();
+
+    await orgRef.update({
+      generationsUsedThisMonth: computed.newOrgUsage,
+      billingResetDate: computed.effectiveResetDate,
+      updatedAt: now,
+    });
+
+    const uniqueMemberIds = Array.from(new Set(computed.memberIds.filter((id) => isValidFirestoreId(id))));
+    const memberSnaps = await Promise.all(
+      uniqueMemberIds.map((mId) => adminDb.collection('users').doc(mId).get())
+    );
+
+    const memberUpdates: Array<{ userId: string; generationsUsedThisMonth: number }> = [];
+    for (let i = 0; i < memberSnaps.length; i += 400) {
+      const batch = adminDb.batch();
+      let ops = 0;
+      for (const mSnap of memberSnaps.slice(i, i + 400)) {
+        if (!mSnap.exists) continue;
+        const count = computed.memberCounts.get(mSnap.id) || 0;
+        batch.set(
+          mSnap.ref,
+          {
+            generationsUsedThisMonth: count,
+            billingResetDate: computed.effectiveResetDate,
+            updatedAt: now,
+          },
+          { merge: true }
+        );
+        memberUpdates.push({ userId: mSnap.id, generationsUsedThisMonth: count });
+        ops += 1;
+      }
+      if (ops > 0) {
+        await batch.commit();
+      }
+    }
+
+    await logServerAudit(
+      'USAGE_RECALCULATED',
+      `Super admin recalculated usage for organization ${computed.orgName} (${orgId}) since ${computed.periodStartIso.split('T')[0]}: org=${computed.newOrgUsage} (was ${computed.prevOrgUsage}), members updated=${memberUpdates.length}`,
+      verified,
+      computed.ownerId || undefined
+    );
+
+    return {
+      status: 200,
+      data: {
+        success: true,
+        orgId,
+        orgName: computed.orgName,
+        generationsUsedThisMonth: computed.newOrgUsage,
+        previousGenerationsUsedThisMonth: computed.prevOrgUsage,
+        periodStartIso: computed.periodStartIso,
+        billingResetDate: computed.effectiveResetDate,
+        membersUpdated: memberUpdates.length,
+      },
+    };
+  } catch (err: any) {
+    return handleServerError('Admin Recalculate Org Usage Error', err, 500);
+  }
+}
+
+// A5. Super admin recalculate usage for every organization once
+export async function handleAdminRecalculateAllUsage(
+  authHeader: string | null | undefined
+): Promise<{ status: number; data: any }> {
+  try {
+    const verified = await requireSuperAdmin(authHeader);
+    const [orgsSnap, usersSnap] = await Promise.all([
+      adminDb.collection('organizations').get(),
+      adminDb.collection('users').get(),
+    ]);
+
+    const userMap = new Map<string, FirebaseFirestore.DocumentSnapshot>();
+    usersSnap.forEach((docSnap) => {
+      userMap.set(docSnap.id, docSnap);
+    });
+
+    const computedList = await Promise.all(orgsSnap.docs.map((orgDoc) => computeOrganizationPeriodUsage(orgDoc)));
+    const now = new Date().toISOString();
+
+    // Update each organization doc once and accumulate per-user counts across organizations
+    const userAccumulatedCounts = new Map<string, { count: number; billingResetDate: string }>();
+
+    for (let i = 0; i < computedList.length; i += 400) {
+      const batch = adminDb.batch();
+      for (const item of computedList.slice(i, i + 400)) {
+        const orgRef = adminDb.collection('organizations').doc(item.orgId);
+        batch.update(orgRef, {
+          generationsUsedThisMonth: item.newOrgUsage,
+          billingResetDate: item.effectiveResetDate,
+          updatedAt: now,
+        });
+
+        for (const mId of item.memberIds) {
+          if (!isValidFirestoreId(mId)) continue;
+          const mCount = item.memberCounts.get(mId) || 0;
+          const existing = userAccumulatedCounts.get(mId);
+          const mData = userMap.get(mId)?.data();
+          const isActiveOrgForUser = mData?.organizationId === item.orgId;
+          userAccumulatedCounts.set(mId, {
+            count: (existing?.count || 0) + mCount,
+            billingResetDate: isActiveOrgForUser
+              ? item.effectiveResetDate
+              : existing?.billingResetDate || item.effectiveResetDate,
+          });
+        }
+      }
+      await batch.commit();
+    }
+
+    const memberEntries = Array.from(userAccumulatedCounts.entries()).filter(([mId]) => userMap.has(mId));
+    for (let i = 0; i < memberEntries.length; i += 400) {
+      const batch = adminDb.batch();
+      let ops = 0;
+      for (const [mId, info] of memberEntries.slice(i, i + 400)) {
+        const uSnap = userMap.get(mId);
+        if (!uSnap) continue;
+        batch.set(
+          uSnap.ref,
+          {
+            generationsUsedThisMonth: info.count,
+            billingResetDate: info.billingResetDate,
+            updatedAt: now,
+          },
+          { merge: true }
+        );
+        ops += 1;
+      }
+      if (ops > 0) {
+        await batch.commit();
+      }
+    }
+
+    const changedOrgsCount = computedList.filter((c) => c.prevOrgUsage !== c.newOrgUsage).length;
+    const totalPeriodGenerations = computedList.reduce((sum, c) => sum + c.newOrgUsage, 0);
+
+    await logServerAudit(
+      'USAGE_RECALCULATED',
+      `Super admin recalculated usage for all ${computedList.length} organizations (${changedOrgsCount} changed, ${totalPeriodGenerations} total history records in current billing period, ${memberEntries.length} members updated)`,
+      verified
+    );
+
+    return {
+      status: 200,
+      data: {
+        success: true,
+        organizationsRecalculated: computedList.length,
+        organizationsChanged: changedOrgsCount,
+        membersUpdated: memberEntries.length,
+        totalGenerationsInPeriod: totalPeriodGenerations,
+      },
+    };
+  } catch (err: any) {
+    return handleServerError('Admin Recalculate All Usage Error', err, 500);
+  }
+}
+
 // 10. Gemini generation
 export interface GeminiGenerateResult {
   errorStatus?: number;
@@ -4797,8 +5066,13 @@ You are generating real, production-ready, custom marketing assets for "${orgNam
 AGENCY QUALITY STANDARDS:
 1. CUSTOM & SPECIFIC: Write REAL, compelling, finished copy tailored to this specific organization. Do NOT use generic placeholder templates (such as "[Pillar 1 Title]" or "[Insert problem here]")—write the actual thoughtful copy based on what this organization does!
 2. GROUNDED & AUTHENTIC: Never invent fake awards, fake statistical studies, or fake client testimonials. Where a specific internal date, metric, or donor name will be required, use clear brackets such as [Insert Launch Date] or [$X Target].
-3. BRAND VOICE: Match the requested brand tone: ${brandTone}. Be clear, punchy, persuasive, and encouraging.
-4. STRUCTURE: Use clean Markdown with headers (##, ###), bullet points, and blockquotes so the deliverable is immediately usable. Start directly with the deliverable's title as a # heading. No introduction or closing remarks to the user (for example, never start with 'Here are...'). Use --- only between major sections.
+3. FACTUAL GROUNDING & NO INVENTED CLAIMS:
+   - Use only facts from the user's inputs, the organization profile, and the brand profile. Never add product details, ingredients, health or safety claims, certifications, origin stories, timelines, results, or comparisons that were not provided.
+   - If a claim would strengthen the copy but was not provided, write it as a bracketed placeholder for the client to verify, for example [Add a verified claim about ingredients].
+   - Health, safety, medical, environmental, and financial claims are never stated as fact unless the user provided them word for word.
+   - Use names that are on file instead of placeholders: use "${resolvedUserName}" (the signed-in user's name) as the sender, and "${orgName}" as the organization name. Only use placeholders for details that are truly missing.
+4. BRAND VOICE: Match the requested brand tone: ${brandTone}. Be clear, punchy, persuasive, and encouraging.
+5. STRUCTURE: Use clean Markdown with headers (##, ###), bullet points, and blockquotes so the deliverable is immediately usable. Start directly with the deliverable's title as a # heading. No introduction or closing remarks to the user (for example, never start with 'Here are...'). Use --- only between major sections.
 
 HOUSE STYLE GUIDE:
 ${houseStyleGuide}`;
@@ -4885,6 +5159,7 @@ DELIVERABLE REQUEST: "${safeToolName}" for ${orgName}${orgType ? ` (${orgType})`
 
 ORGANIZATION DETAILS:
 - Organization Name: ${orgName}${orgType ? `\n- Organization Type: ${orgType}` : ''}
+- Signed-in User / Sender Name on File: ${resolvedUserName}
 - Core Mission / What we do: ${whatTheyDo}
 - Target Audience / Ideal Customer: ${audience}
 - Top 6-Month Goals: ${Array.isArray(goals) ? goals.join('; ') : goals}
@@ -5508,6 +5783,16 @@ if (process.env.SERVERLESS !== 'true') {
   // Super Admin Organization Management Endpoints
   app.get('/api/admin/organizations', async (req, res) => {
     const result = await handleAdminGetOrganizations(req.headers.authorization);
+    res.status(result.status).json(result.data);
+  });
+
+  app.post('/api/admin/organizations/recalculate-usage', async (req, res) => {
+    const result = await handleAdminRecalculateAllUsage(req.headers.authorization);
+    res.status(result.status).json(result.data);
+  });
+
+  app.post('/api/admin/organizations/:orgId/recalculate-usage', async (req, res) => {
+    const result = await handleAdminRecalculateOrgUsage(req.headers.authorization, req.params.orgId);
     res.status(result.status).json(result.data);
   });
 

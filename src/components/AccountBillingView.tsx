@@ -70,6 +70,7 @@ interface AccountBillingViewProps {
   onDeclineTeamInvite?: (inviteId: string) => Promise<void>;
   onNavigateToTools?: (toolId?: string) => void;
   onNavigateToLibrary?: () => void;
+  onTabChange?: (tab: TabKey) => void;
 }
 
 type ActivityCategory = 'all' | 'generation' | 'plan' | 'saved' | 'workspace';
@@ -275,6 +276,7 @@ export const AccountBillingView: React.FC<AccountBillingViewProps> = ({
   onDeclineTeamInvite,
   onNavigateToTools,
   onNavigateToLibrary,
+  onTabChange,
 }) => {
   const [activeTab, setActiveTab] = useState<TabKey>(requestedTab?.tab || 'plan');
   const [invoices] = useState<Invoice[]>(() => dataService.getInvoices(user.id));
@@ -374,6 +376,7 @@ export const AccountBillingView: React.FC<AccountBillingViewProps> = ({
   useEffect(() => {
     if (inviteOnlyMode && activeTab === 'billing') {
       setActiveTab('plan');
+      onTabChange?.('plan');
     }
   }, [inviteOnlyMode, activeTab]);
 
@@ -877,6 +880,7 @@ export const AccountBillingView: React.FC<AccountBillingViewProps> = ({
     setActiveTab(tabKey);
     setMobileNavOpen(false);
     setIsEditingProfile(false);
+    onTabChange?.(tabKey);
     if (tabKey === 'activity') refreshActivities();
     if (tabKey === 'teams') refreshUserTeams();
     if (tabKey === 'team') {

@@ -62,9 +62,11 @@ export const Header: React.FC<HeaderProps> = ({
   const [newTeamName, setNewTeamName] = useState('');
   const [teamBusyId, setTeamBusyId] = useState<string | null>(null);
   const [teamSwitchError, setTeamSwitchError] = useState<string | null>(null);
+  const [isTeamNameTruncated, setIsTeamNameTruncated] = useState(false);
 
   const userMenuRef = useRef<HTMLDivElement>(null);
   const teamMenuRef = useRef<HTMLDivElement>(null);
+  const teamNameRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!userDropdownOpen && !teamDropdownOpen) return;
@@ -123,6 +125,34 @@ export const Header: React.FC<HeaderProps> = ({
     'Personal Workspace';
   const activePlanId = currentOrganization?.planId || activeTeamSummary?.planId || currentUser?.planId || 'free';
   const atMaxTeams = orderedTeams.length >= 10;
+
+  useEffect(() => {
+    const checkTruncation = () => {
+      const el = teamNameRef.current;
+      if (!el) {
+        setIsTeamNameTruncated(false);
+        return;
+      }
+      setIsTeamNameTruncated(el.scrollWidth > el.clientWidth);
+    };
+
+    checkTruncation();
+    const rafId = window.requestAnimationFrame(checkTruncation);
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(checkTruncation);
+      if (teamNameRef.current) observer.observe(teamNameRef.current);
+      if (teamMenuRef.current?.parentElement) observer.observe(teamMenuRef.current.parentElement);
+    }
+    window.addEventListener('resize', checkTruncation);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      observer?.disconnect();
+      window.removeEventListener('resize', checkTruncation);
+    };
+  }, [activeTeamName, activePlanId, orderedTeams.length, isAdminRole, currentUser]);
 
   const handleSelectTeam = async (orgId: string) => {
     if (!onSwitchTeam || orgId === activeOrgId || teamBusyId) {
@@ -365,7 +395,7 @@ export const Header: React.FC<HeaderProps> = ({
       {/* Main Navigation: Brand Logo + Team Switcher + Core Views */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3 lg:gap-4">
         {/* Left: Millennium Agency Brand Logo + Team Switcher */}
-        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+        <div className="flex items-center gap-2.5 sm:gap-3 flex-1 min-w-0">
           <button
             type="button"
             onClick={() => onChangeView('tools')}
@@ -390,7 +420,7 @@ export const Header: React.FC<HeaderProps> = ({
 
           {/* Team Switcher */}
           {currentUser && (
-            <div ref={teamMenuRef} className="relative min-w-0">
+            <div ref={teamMenuRef} className="relative min-w-0 max-w-full">
               <button
                 type="button"
                 aria-label="Switch team"
@@ -401,15 +431,18 @@ export const Header: React.FC<HeaderProps> = ({
                   setUserDropdownOpen(false);
                   setTeamSwitchError(null);
                 }}
-                className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50/80 hover:bg-slate-100 text-left transition-colors max-w-[175px] md:max-w-[155px] lg:max-w-[165px] xl:max-w-[230px] cursor-pointer"
-                title={`Active team: ${activeTeamName} (${activePlanId})`}
+                className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50/80 hover:bg-slate-100 text-left transition-colors max-w-full min-w-0 cursor-pointer"
+                title={isTeamNameTruncated ? activeTeamName : undefined}
               >
                 <Building2 className="w-3.5 h-3.5 text-rose-600 shrink-0" />
                 <div className="min-w-0 flex-1">
-                  <div className="text-xs font-bold text-slate-900 truncate leading-tight">
+                  <div
+                    ref={teamNameRef}
+                    className="text-xs font-bold text-slate-900 truncate leading-tight"
+                  >
                     {activeTeamName}
                   </div>
-                  <div className="text-[10px] text-slate-500 uppercase font-mono leading-tight flex items-center gap-1">
+                  <div className="text-[10px] text-slate-500 uppercase font-mono leading-tight flex items-center gap-1 truncate">
                     <span>{activePlanId}</span>
                     {orderedTeams.length > 1 && <span>· {orderedTeams.length} teams</span>}
                   </div>

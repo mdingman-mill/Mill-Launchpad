@@ -1,8 +1,9 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { User, Organization, GenerationHistoryItem, TeamMember } from '../types';
 import { dataService } from '../services/dataService';
 import { FormattedOutput } from './FormattedOutput';
 import { copyFormattedOutput } from '../utils/exportFormatting';
+import { useModalFocusTrap } from '../utils/useModalFocusTrap';
 import {
   History,
   Filter,
@@ -53,9 +54,23 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
 
   // Modal & Action feedback
   const [selectedRecord, setSelectedRecord] = useState<GenerationHistoryItem | null>(null);
+  const modalRef = useRef<HTMLDivElement>(null);
+  const modalTriggerRef = useRef<HTMLElement | null>(null);
   const [savedLibraryIds, setSavedLibraryIds] = useState<Record<string, boolean>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const openRecordModal = (item: GenerationHistoryItem, triggerEl?: HTMLElement | null) => {
+    modalTriggerRef.current = triggerEl || null;
+    setSelectedRecord(item);
+  };
+
+  useModalFocusTrap({
+    isOpen: Boolean(selectedRecord),
+    onClose: () => setSelectedRecord(null),
+    dialogRef: modalRef,
+    triggerElement: modalTriggerRef.current,
+  });
 
   const tools = useMemo(() => dataService.getTools(), []);
 
@@ -406,7 +421,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               >
                 <button
                   type="button"
-                  onClick={() => setSelectedRecord(item)}
+                  onClick={(e) => openRecordModal(item, e.currentTarget)}
                   aria-label={`Open ${headingTitle}`}
                   className="flex-1 min-w-0 text-left cursor-pointer space-y-1.5 rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-2"
                 >
@@ -450,7 +465,8 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                 {/* Actions on each record */}
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <button
-                    onClick={() => setSelectedRecord(item)}
+                    type="button"
+                    onClick={(e) => openRecordModal(item, e.currentTarget)}
                     className="px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 flex items-center gap-1.5"
                   >
                     <Eye className="w-3.5 h-3.5" />
@@ -506,7 +522,14 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       {/* History Record Detail Modal */}
       {selectedRecord && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs overflow-y-auto">
-          <div className="relative w-full max-w-4xl bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden my-8 animate-in fade-in zoom-in-95 duration-200 flex flex-col max-h-[88vh]">
+          <div
+            ref={modalRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="history-modal-title"
+            tabIndex={-1}
+            className="relative w-full max-w-4xl bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden my-8 animate-in fade-in zoom-in-95 duration-200 flex flex-col max-h-[88vh] focus:outline-none"
+          >
             {/* Modal Header */}
             <div className="p-5 sm:p-6 bg-slate-900 text-white flex items-start justify-between gap-4 border-b border-slate-800">
               <div>
@@ -518,7 +541,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                     • {selectedRecord.model} • {(selectedRecord.durationMs / 1000).toFixed(1)}s
                   </span>
                 </div>
-                <h2 className="text-lg sm:text-xl font-bold font-heading">
+                <h2 id="history-modal-title" className="text-lg sm:text-xl font-bold font-heading">
                   {extractTitleFromRecord(selectedRecord)}
                 </h2>
                 <p className="text-xs text-slate-400 mt-1">
@@ -528,8 +551,10 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               </div>
 
               <button
+                type="button"
+                aria-label="Close modal"
                 onClick={() => setSelectedRecord(null)}
-                className="p-1.5 rounded-full text-slate-400 hover:text-white hover:bg-slate-800 transition-colors shrink-0"
+                className="p-1.5 rounded-full text-slate-400 hover:text-white hover:bg-slate-800 transition-colors shrink-0 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>

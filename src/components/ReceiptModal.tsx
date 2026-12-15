@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { Invoice } from '../types';
-import { X, Printer, Download, CheckCircle2, Building, ShieldCheck, Rocket } from 'lucide-react';
+import { X, Printer, Download, CheckCircle2, ShieldCheck, Rocket } from 'lucide-react';
+import { useModalFocusTrap } from '../utils/useModalFocusTrap';
 
 interface ReceiptModalProps {
   invoice: Invoice | null;
@@ -9,7 +10,16 @@ interface ReceiptModalProps {
 }
 
 export const ReceiptModal: React.FC<ReceiptModalProps> = ({ invoice, isOpen, onClose }) => {
-  if (!isOpen || !invoice) return null;
+  const modalRef = useRef<HTMLDivElement>(null);
+  const modalVisible = Boolean(isOpen && invoice);
+
+  useModalFocusTrap({
+    isOpen: modalVisible,
+    onClose,
+    dialogRef: modalRef,
+  });
+
+  if (!modalVisible || !invoice) return null;
 
   const handlePrint = () => {
     window.print();
@@ -55,12 +65,21 @@ Thank you for partnering with Millennium Agency!
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-xs overflow-y-auto">
-      <div className="relative w-full max-w-xl bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden my-8 animate-in fade-in zoom-in-95 duration-200">
+      <div
+        ref={modalRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="receipt-modal-title"
+        tabIndex={-1}
+        className="relative w-full max-w-xl bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden my-8 animate-in fade-in zoom-in-95 duration-200 focus:outline-none"
+      >
         {/* Top toolbar */}
         <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-            <span className="text-xs font-bold text-slate-700">Official Payment Receipt</span>
+            <span id="receipt-modal-title" className="text-xs font-bold text-slate-700">
+              Official Payment Receipt
+            </span>
           </div>
           <div className="flex items-center gap-2">
             <button

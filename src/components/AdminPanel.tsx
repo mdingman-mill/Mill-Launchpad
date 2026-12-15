@@ -18,6 +18,7 @@ import { dataService, DEFAULT_HOUSE_STYLE_GUIDE } from '../services/dataService'
 import { billingService } from '../services/billingService';
 import { authService } from '../services/authService';
 import { APP_CONFIG } from '../config';
+import { useModalFocusTrap } from '../utils/useModalFocusTrap';
 import {
   LayoutDashboard,
   Users as UsersIcon,
@@ -72,6 +73,7 @@ interface AdminPanelProps {
   requestedTab?: { tab: AdminTabKey; key: number };
   onPlatformSettingsChanged?: (settings: PlatformSettings) => void;
   onViewReceipt: (invoice: Invoice) => void;
+  onTabChange?: (tab: AdminTabKey) => void;
 }
 
 export const AdminPanel: React.FC<AdminPanelProps> = ({
@@ -80,6 +82,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   requestedTab,
   onPlatformSettingsChanged,
   onViewReceipt,
+  onTabChange,
 }) => {
   const [activeTab, setActiveTab] = useState<AdminTabKey>(requestedTab?.tab || 'dashboard');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -124,6 +127,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [userSearch, setUserSearch] = useState('');
   const [userPlanFilter, setUserPlanFilter] = useState('all');
   const [selectedUserDetail, setSelectedUserDetail] = useState<User | null>(null);
+  const userDetailModalRef = useRef<HTMLDivElement>(null);
+
+  useModalFocusTrap({
+    isOpen: Boolean(selectedUserDetail),
+    onClose: () => setSelectedUserDetail(null),
+    dialogRef: userDetailModalRef,
+  });
 
   // Billing tab filter
   const [invoiceStatusFilter, setInvoiceStatusFilter] = useState('all');
@@ -154,6 +164,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [seatLimitEdits, setSeatLimitEdits] = useState<Record<string, string>>({});
   const [savingSeatOrgId, setSavingSeatOrgId] = useState<string | null>(null);
   const [removingOrgMemberKey, setRemovingOrgMemberKey] = useState<string | null>(null);
+  const [recalculatingOrgId, setRecalculatingOrgId] = useState<string | null>(null);
+  const [isRecalculatingAll, setIsRecalculatingAll] = useState(false);
 
   // Dynamic Plan Limits & Pricing draft state
   const [planDrafts, setPlanDrafts] = useState<Record<string, { price: string; generationLimit: string }>>(() =>
@@ -184,6 +196,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   useEffect(() => {
     if (platformSettings.inviteOnlyMode && activeTab === 'billing') {
       setActiveTab('dashboard');
+      onTabChange?.('dashboard');
     }
   }, [platformSettings.inviteOnlyMode, activeTab]);
 
@@ -349,6 +362,40 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       notify(`Failed to remove member: ${err?.message || 'Unknown error'}`);
     } finally {
       setRemovingOrgMemberKey(null);
+    }
+  };
+
+  const handleRecalculateOrgUsage = async (org: AdminOrganizationSummary) => {
+    if (!isSuperAdmin || recalculatingOrgId || isRecalculatingAll) return;
+    try {
+      setRecalculatingOrgId(org.id);
+      const res = await dataService.recalculateOrgUsageServer(org.id);
+      await refreshOrganizations();
+      refreshAll();
+      notify(
+        `Recalculated usage for ${org.name}: ${res.generationsUsedThisMonth} generations (was ${res.previousGenerationsUsedThisMonth}).`
+      );
+    } catch (err: any) {
+      notify(`Failed to recalculate usage: ${err?.message || 'Unknown error'}`, 'warning');
+    } finally {
+      setRecalculatingOrgId(null);
+    }
+  };
+
+  const handleRecalculateAllOrgUsage = async () => {
+    if (!isSuperAdmin || isRecalculatingAll || recalculatingOrgId) return;
+    try {
+      setIsRecalculatingAll(true);
+      const res = await dataService.recalculateAllOrgsUsageServer();
+      await refreshOrganizations();
+      refreshAll();
+      notify(
+        `Recalculated usage for all ${res.organizationsRecalculated} organizations (${res.organizationsChanged} updated, ${res.totalGenerationsInPeriod} period generations).`
+      );
+    } catch (err: any) {
+      notify(`Failed to recalculate all organizations: ${err?.message || 'Unknown error'}`, 'warning');
+    } finally {
+      setIsRecalculatingAll(false);
     }
   };
 
@@ -919,6 +966,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const selectAdminTab = (tabKey: AdminTabKey) => {
     setActiveTab(tabKey);
     setMobileNavOpen(false);
+    onTabChange?.(tabKey);
   };
 
   return (
@@ -1502,10 +1550,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               )}
             </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <span className="text-xs text-slate-500 font-medium">
                 {adminOrganizations.length} organizations
               </span>
+              {isSuperAdmin && (
+                <button
+                  type="button"
+                  onClick={handleRecalculateAllOrgUsage}
+                  disabled={isRecalculatingAll || Boolean(recalculatingOrgId) || isLoadingOrgs}
+                  className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-xs font-bold text-white flex items-center gap-1.5 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isRecalculatingAll ? 'animate-spin' : ''}`} />
+                  <span>{isRecalculatingAll ? 'Recalculating all...' : 'Recalculate all'}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={refreshOrganizations}
@@ -1539,6 +1598,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               const orgQuotaLimit = (orgPlan?.generationLimit || 50) + (org.bonusGenerations || 0);
               const editValue = seatLimitEdits[org.id] ?? String(org.seatLimit);
               const isSavingSeat = savingSeatOrgId === org.id;
+              const isRecalculatingThis = recalculatingOrgId === org.id;
 
               return (
                 <div
@@ -1577,8 +1637,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       </div>
                     </div>
 
-                    {/* Seat Limit Override */}
-                    <div className="flex items-center gap-2">
+                    {/* Recalculate Usage + Seat Limit Override */}
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      {isSuperAdmin && (
+                        <button
+                          type="button"
+                          disabled={isRecalculatingThis || isRecalculatingAll || Boolean(recalculatingOrgId)}
+                          onClick={() => handleRecalculateOrgUsage(org)}
+                          className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                          title="Recalculate organization and member usage from current billing period history records"
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 ${isRecalculatingThis ? 'animate-spin' : ''}`} />
+                          <span>{isRecalculatingThis ? 'Recalculating...' : 'Recalculate usage'}</span>
+                        </button>
+                      )}
                       <label className="text-[11px] font-bold text-slate-600 whitespace-nowrap">
                         Seat Limit:
                       </label>
@@ -1691,7 +1763,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
        * ===================================================================== */}
       {selectedUserDetail && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs overflow-y-auto">
-          <div className="relative w-full max-w-2xl bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden my-8 animate-in fade-in zoom-in-95 duration-200 max-h-[90vh] flex flex-col">
+          <div
+            ref={userDetailModalRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="admin-user-modal-title"
+            tabIndex={-1}
+            className="relative w-full max-w-2xl bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden my-8 animate-in fade-in zoom-in-95 duration-200 max-h-[90vh] flex flex-col focus:outline-none"
+          >
             {/* Header */}
             <div className="p-6 bg-slate-900 text-white flex items-start justify-between border-b border-slate-800">
               <div className="flex items-center gap-3.5">
@@ -1701,7 +1780,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   className="w-12 h-12 rounded-full object-cover border border-slate-700"
                 />
                 <div>
-                  <h2 className="text-lg font-bold font-heading">{selectedUserDetail.name}</h2>
+                  <h2 id="admin-user-modal-title" className="text-lg font-bold font-heading">
+                    {selectedUserDetail.name}
+                  </h2>
                   <p className="text-xs text-slate-400 font-mono">{selectedUserDetail.email}</p>
                   <p className="text-xs text-rose-300 mt-0.5">
                     {selectedUserDetail.organizationProfile?.orgName || 'No org configured'}
@@ -1710,8 +1791,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               </div>
 
               <button
+                type="button"
+                aria-label="Close user details modal"
                 onClick={() => setSelectedUserDetail(null)}
-                className="p-1.5 rounded-full text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+                className="p-1.5 rounded-full text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>

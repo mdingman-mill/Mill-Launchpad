@@ -39,6 +39,8 @@ import {
   handleAdminGetOrganizations,
   handleAdminUpdateOrgSeatLimit,
   handleAdminRemoveOrgMember,
+  handleAdminRecalculateOrgUsage,
+  handleAdminRecalculateAllUsage,
   handleGeminiGenerate,
   getCorsHeaders,
 } from '../../server';
@@ -427,6 +429,26 @@ export default async (req: Request): Promise<Response> => {
     // 9i. Super admin list organizations: GET /api/admin/organizations
     if (method === 'GET' && pathname === '/api/admin/organizations') {
       const result = await handleAdminGetOrganizations(authHeader);
+      return new Response(JSON.stringify(result.data), {
+        status: result.status,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+
+    // 9i-2. Super admin recalculate usage for all organizations: POST /api/admin/organizations/recalculate-usage
+    if (method === 'POST' && pathname === '/api/admin/organizations/recalculate-usage') {
+      const result = await handleAdminRecalculateAllUsage(authHeader);
+      return new Response(JSON.stringify(result.data), {
+        status: result.status,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+
+    // 9i-3. Super admin recalculate usage for a single organization: POST /api/admin/organizations/:orgId/recalculate-usage
+    const orgRecalcMatch = pathname.match(/^\/api\/admin\/organizations\/([^/]+)\/recalculate-usage$/);
+    if (method === 'POST' && orgRecalcMatch) {
+      const orgId = decodeURIComponent(orgRecalcMatch[1]);
+      const result = await handleAdminRecalculateOrgUsage(authHeader, orgId);
       return new Response(JSON.stringify(result.data), {
         status: result.status,
         headers: { 'Content-Type': 'application/json', ...corsHeaders },

@@ -1740,6 +1740,48 @@ class DataService {
     }
   }
 
+  public async recalculateOrgUsageServer(orgId: string): Promise<{
+    orgId: string;
+    orgName: string;
+    generationsUsedThisMonth: number;
+    previousGenerationsUsedThisMonth: number;
+    membersUpdated: number;
+  }> {
+    const token = await auth.currentUser?.getIdToken();
+    if (!token) throw new Error('Not authenticated');
+    const res = await fetch(
+      `/api/admin/organizations/${encodeURIComponent(orgId)}/recalculate-usage`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      }
+    );
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Failed to recalculate organization usage');
+    }
+    return await res.json();
+  }
+
+  public async recalculateAllOrgsUsageServer(): Promise<{
+    organizationsRecalculated: number;
+    organizationsChanged: number;
+    membersUpdated: number;
+    totalGenerationsInPeriod: number;
+  }> {
+    const token = await auth.currentUser?.getIdToken();
+    if (!token) throw new Error('Not authenticated');
+    const res = await fetch('/api/admin/organizations/recalculate-usage', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Failed to recalculate usage for all organizations');
+    }
+    return await res.json();
+  }
+
   /* =========================================================================
    * AUDIT LOG (/auditLogs/{logId})
    * ========================================================================= */

@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { Sparkles, Calendar, ArrowRight, X, CheckCircle2 } from 'lucide-react';
 import { APP_CONFIG } from '../config';
+import { useModalFocusTrap } from '../utils/useModalFocusTrap';
 
 interface StrategyCallModalProps {
   isOpen: boolean;
@@ -9,16 +10,31 @@ interface StrategyCallModalProps {
 }
 
 export const StrategyCallModal: React.FC<StrategyCallModalProps> = ({ isOpen, onClose, orgName }) => {
+  const modalRef = useRef<HTMLDivElement>(null);
+
+  useModalFocusTrap({
+    isOpen,
+    onClose,
+    dialogRef: modalRef,
+  });
+
   if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-xs">
-      <div className="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+      <div
+        ref={modalRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="strategy-modal-title"
+        tabIndex={-1}
+        className="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-200 focus:outline-none"
+      >
         <button
           type="button"
           onClick={onClose}
           aria-label="Close strategy call modal"
-          className="absolute top-4 right-4 p-1.5 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors z-10"
+          className="absolute top-4 right-4 p-1.5 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors z-10 cursor-pointer"
         >
           <X className="w-5 h-5" />
         </button>
@@ -30,7 +46,7 @@ export const StrategyCallModal: React.FC<StrategyCallModalProps> = ({ isOpen, on
             <span>Milestone Unlocked: 3 Tools Completed!</span>
           </div>
 
-          <h3 className="text-xl sm:text-2xl font-extrabold font-heading">
+          <h3 id="strategy-modal-title" className="text-xl sm:text-2xl font-extrabold font-heading">
             Turn Your AI Strategy into Market Momentum
           </h3>
           <p className="text-xs sm:text-sm text-slate-300 mt-2 leading-relaxed">

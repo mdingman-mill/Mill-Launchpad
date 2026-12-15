@@ -3,11 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
   User,
   Organization,
-  SavedOutput,
   Invoice,
   PlatformSettings,
   TeamSummary,
@@ -28,9 +27,30 @@ import { ReceiptModal } from './components/ReceiptModal';
 import { StrategyCallModal } from './components/StrategyCallModal';
 import { InviteAcceptView } from './components/InviteAcceptView';
 import { LandingPage } from './components/LandingPage';
-import { APP_CONFIG } from './config';
+import {
+  AppView,
+  AccountTabKey,
+  AdminTabKey,
+  normalizePathname,
+  parseAppRoute,
+  buildAppPath,
+} from './utils/routing';
 
 export default function App() {
+  const validToolIds = useMemo(
+    () => new Set(dataService.getTools().map((t) => t.id)),
+    []
+  );
+  const navKeyRef = useRef(2);
+  const currentUserRef = useRef<User | null>(null);
+
+  const initialRoute = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return { kind: 'root' as const };
+    }
+    return parseAppRoute(window.location.pathname, validToolIds, window.location.search);
+  }, [validToolIds]);
+
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [currentOrganization, setCurrentOrganization] = useState<Organization | null>(() =>
     dataService.getCachedOrganization()
@@ -39,26 +59,26 @@ export default function App() {
   const [pendingTeamInvites, setPendingTeamInvites] = useState<TeamInvite[]>(() =>
     dataService.getCachedPendingTeamInvites()
   );
-  const [activeView, setActiveView] = useState<'tools' | 'library' | 'history' | 'account' | 'admin'>('tools');
+  const [activeView, setActiveView] = useState<AppView>(() =>
+    initialRoute.kind === 'app' ? initialRoute.view : 'tools'
+  );
+  const [selectedToolId, setSelectedToolId] = useState<string | null>(() =>
+    initialRoute.kind === 'app' && initialRoute.view === 'tools' ? initialRoute.toolId ?? null : null
+  );
   const [accountTabRequest, setAccountTabRequest] = useState<
-    { tab: 'plan' | 'teams' | 'activity' | 'profile' | 'billing' | 'team' | 'danger'; edit?: boolean; key: number } | undefined
-  >(undefined);
+    { tab: AccountTabKey; edit?: boolean; key: number } | undefined
+  >(() =>
+    initialRoute.kind === 'app' && initialRoute.view === 'account' && initialRoute.accountTab
+      ? { tab: initialRoute.accountTab, key: 1 }
+      : undefined
+  );
   const [adminTabRequest, setAdminTabRequest] = useState<
-    {
-      tab:
-        | 'dashboard'
-        | 'users'
-        | 'organizations'
-        | 'invites'
-        | 'billing'
-        | 'access'
-        | 'plans'
-        | 'tools'
-        | 'audit'
-        | 'settings';
-      key: number;
-    } | undefined
-  >(undefined);
+    { tab: AdminTabKey; key: number } | undefined
+  >(() =>
+    initialRoute.kind === 'app' && initialRoute.view === 'admin' && initialRoute.adminTab
+      ? { tab: initialRoute.adminTab, key: 1 }
+      : undefined
+  );
   const [pendingToolLaunch, setPendingToolLaunch] = useState<{
     toolId: string;
     inputs: Record<string, string>;
@@ -71,15 +91,9 @@ export default function App() {
   );
 
   // Invite link routing
-  const [currentInviteId, setCurrentInviteId] = useState<string | null>(() => {
-    if (typeof window !== 'undefined') {
-      const path = window.location.pathname;
-      if (path.startsWith('/invite/')) {
-        return path.split('/invite/')[1]?.split('/')[0]?.split('?')[0] || null;
-      }
-    }
-    return null;
-  });
+  const [currentInviteId, setCurrentInviteId] = useState<string | null>(() =>
+    initialRoute.kind === 'invite' ? initialRoute.inviteId : null
+  );
 
   // Modals state
   const [onboardingOpen, setOnboardingOpen] = useState(false);
@@ -94,17 +108,170 @@ export default function App() {
   });
 
   useEffect(() => {
+    currentUserRef.current = currentUser;
+  }, [currentUser]);
+
+  const applyParsedRouteForUser = useCallback(
+    (
+      user: User,
+      rawPathname: string,
+      rawSearch: string,
+      options?: { updateHistory?: 'push' | 'replace' | 'none' }
+    ) => {
+      const updateHistory = options?.updateHistory ?? 'replace';
+      const parsed = parseAppRoute(rawPathname, validToolIds, rawSearch);
+
+      if (parsed.kind === 'invite') {
+        setCurrentInviteId(parsed.inviteId);
+        return parsed;
+      }
+
+      setCurrentInviteId(null);
+
+      let nextView: AppView = 'tools';
+      let nextToolId: string | null = null;
+      let nextAccountTab: AccountTabKey | undefined;
+      let nextAdminTab: AdminTabKey | undefined;
+
+      if (parsed.kind === 'app') {
+        if (parsed.view === 'admin' && user.role !== 'super_admin') {
+          nextView = 'tools';
+          nextToolId = null;
+        } else {
+          nextView = parsed.view;
+          nextToolId = parsed.view === 'tools' ? parsed.toolId ?? null : null;
+          nextAccountTab = parsed.accountTab;
+          nextAdminTab = parsed.adminTab;
+        }
+      }
+
+      setActiveView(nextView);
+      setSelectedToolId(nextToolId);
+      setOnboardingOpen(false);
+
+      if (nextView === 'account') {
+        const nextKey = navKeyRef.current++;
+        setAccountTabRequest({ tab: nextAccountTab || 'plan', key: nextKey });
+      }
+      if (nextView === 'admin') {
+        const nextKey = navKeyRef.current++;
+        setAdminTabRequest({ tab: nextAdminTab || 'dashboard', key: nextKey });
+      }
+
+      if (typeof window !== 'undefined' && updateHistory !== 'none') {
+        const currentNormalized = normalizePathname(window.location.pathname);
+        // Preserve /account or /admin without forcing default subtab when already at base path without search params
+        const targetPath =
+          nextView === 'account' &&
+          nextAccountTab === 'plan' &&
+          currentNormalized === '/account' &&
+          !window.location.search
+            ? '/account'
+            : nextView === 'admin' &&
+              nextAdminTab === 'dashboard' &&
+              currentNormalized === '/admin' &&
+              !window.location.search
+            ? '/admin'
+            : buildAppPath({
+                view: nextView,
+                toolId: nextToolId,
+                accountTab: nextView === 'account' && nextAccountTab && nextAccountTab !== 'plan' ? nextAccountTab : nextAccountTab === 'plan' && currentNormalized === '/account/plan' ? 'plan' : undefined,
+                adminTab: nextView === 'admin' && nextAdminTab && nextAdminTab !== 'dashboard' ? nextAdminTab : nextAdminTab === 'dashboard' && currentNormalized === '/admin/dashboard' ? 'dashboard' : undefined,
+              });
+
+        if (currentNormalized !== targetPath || window.location.search) {
+          const nextUrl = `${targetPath}${window.location.hash || ''}`;
+          if (updateHistory === 'push') {
+            window.history.pushState({}, '', nextUrl);
+          } else {
+            window.history.replaceState({}, '', nextUrl);
+          }
+        }
+      }
+
+      return parsed;
+    },
+    [validToolIds]
+  );
+
+  const navigateTo = useCallback(
+    (
+      target: {
+        view: AppView;
+        toolId?: string | null;
+        accountTab?: AccountTabKey;
+        accountEdit?: boolean;
+        adminTab?: AdminTabKey;
+      },
+      options?: { replace?: boolean; skipHistory?: boolean }
+    ) => {
+      const user = currentUserRef.current;
+      let nextView = target.view;
+      let nextToolId = nextView === 'tools' ? target.toolId ?? null : null;
+      if (nextView === 'admin' && user && user.role !== 'super_admin') {
+        nextView = 'tools';
+        nextToolId = null;
+      }
+
+      setCurrentInviteId(null);
+      setOnboardingOpen(false);
+      setActiveView(nextView);
+      setSelectedToolId(nextToolId);
+
+      if (nextView === 'account') {
+        const tab = target.accountTab || 'plan';
+        const nextKey = navKeyRef.current++;
+        setAccountTabRequest({ tab, edit: target.accountEdit, key: nextKey });
+      } else if (nextView === 'admin') {
+        const tab = target.adminTab || 'dashboard';
+        const nextKey = navKeyRef.current++;
+        setAdminTabRequest({ tab, key: nextKey });
+      }
+
+      if (typeof window !== 'undefined' && !options?.skipHistory) {
+        const targetPath = buildAppPath({
+          view: nextView,
+          toolId: nextToolId,
+          accountTab: nextView === 'account' ? target.accountTab : undefined,
+          adminTab: nextView === 'admin' ? target.adminTab : undefined,
+        });
+        const currentNormalized = normalizePathname(window.location.pathname);
+        if (currentNormalized !== targetPath || window.location.search) {
+          if (options?.replace) {
+            window.history.replaceState({}, '', targetPath);
+          } else {
+            window.history.pushState({}, '', targetPath);
+          }
+        }
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
     const handlePopState = () => {
       const path = window.location.pathname;
-      if (path.startsWith('/invite/')) {
-        setCurrentInviteId(path.split('/invite/')[1]?.split('/')[0]?.split('?')[0] || null);
-      } else {
-        setCurrentInviteId(null);
+      const search = window.location.search;
+      const parsed = parseAppRoute(path, validToolIds, search);
+
+      if (parsed.kind === 'invite') {
+        setCurrentInviteId(parsed.inviteId);
+        return;
       }
+
+      setCurrentInviteId(null);
+
+      const user = currentUserRef.current;
+      if (!user) {
+        return;
+      }
+
+      applyParsedRouteForUser(user, path, search, { updateHistory: 'replace' });
     };
+
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, []);
+  }, [validToolIds, applyParsedRouteForUser]);
 
   useEffect(() => {
     dataService.fetchPlatformSettings().then(setPlatformSettings);
@@ -112,6 +279,7 @@ export default function App() {
 
     const unsubscribe = authService.onAuthChange((user) => {
       setCurrentUser(user);
+      currentUserRef.current = user;
       setPlatformSettings(dataService.getPlatformSettings());
       setTeams(dataService.getCachedTeams());
       setPendingTeamInvites(dataService.getCachedPendingTeamInvites());
@@ -140,9 +308,21 @@ export default function App() {
           })
           .catch(() => {});
 
+        const parsed =
+          typeof window !== 'undefined'
+            ? applyParsedRouteForUser(user, window.location.pathname, window.location.search, {
+                updateHistory: 'replace',
+              })
+            : { kind: 'root' as const };
+
         const isOwnerOfActiveOrg = activeOrg ? activeOrg.ownerId === user.id : user.orgRole !== 'member';
         const isPersonalWorkspace = !user.organizationId || user.organizationId === `org_${user.id}`;
-        if (!user.organizationProfile && isOwnerOfActiveOrg && isPersonalWorkspace) {
+        const shouldAllowOnboarding =
+          parsed.kind === 'root' ||
+          parsed.kind === 'unknown' ||
+          (parsed.kind === 'app' && parsed.view === 'tools' && !parsed.toolId);
+
+        if (!user.organizationProfile && isOwnerOfActiveOrg && isPersonalWorkspace && shouldAllowOnboarding) {
           setOnboardingOpen(true);
         }
       } else {
@@ -153,38 +333,7 @@ export default function App() {
     });
 
     return () => unsubscribe();
-  }, []);
-
-  useEffect(() => {
-    if (!currentUser || typeof window === 'undefined') return;
-    const params = new URLSearchParams(window.location.search);
-    const viewParam = params.get('view');
-    const adminTabParam = params.get('adminTab');
-    if (viewParam === 'admin' && currentUser.role === 'super_admin') {
-      const validTabs = new Set([
-        'dashboard',
-        'users',
-        'organizations',
-        'invites',
-        'billing',
-        'access',
-        'plans',
-        'tools',
-        'audit',
-        'settings',
-      ]);
-      if (adminTabParam && validTabs.has(adminTabParam)) {
-        setAdminTabRequest({ tab: adminTabParam as any, key: Date.now() });
-      }
-      setOnboardingOpen(false);
-      setActiveView('admin');
-      params.delete('view');
-      params.delete('adminTab');
-      const nextSearch = params.toString();
-      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
-      window.history.replaceState({}, '', nextUrl);
-    }
-  }, [currentUser]);
+  }, [applyParsedRouteForUser]);
 
   const handleGoogleSignIn = async () => {
     try {
@@ -192,6 +341,7 @@ export default function App() {
       setSignInError(null);
       const user = await authService.signIn();
       setCurrentUser(user);
+      currentUserRef.current = user;
       const cachedOrg = dataService.getCachedOrganization();
       if (cachedOrg) {
         setCurrentOrganization(cachedOrg);
@@ -199,9 +349,21 @@ export default function App() {
       setTeams(dataService.getCachedTeams());
       setPendingTeamInvites(dataService.getCachedPendingTeamInvites());
 
+      const parsed =
+        typeof window !== 'undefined'
+          ? applyParsedRouteForUser(user, window.location.pathname, window.location.search, {
+              updateHistory: 'replace',
+            })
+          : { kind: 'root' as const };
+
       const isOwnerOfActiveOrg = cachedOrg ? cachedOrg.ownerId === user.id : user.orgRole !== 'member';
       const isPersonalWorkspace = !user.organizationId || user.organizationId === `org_${user.id}`;
-      if (!user.organizationProfile && isOwnerOfActiveOrg && isPersonalWorkspace) {
+      const shouldAllowOnboarding =
+        parsed.kind === 'root' ||
+        parsed.kind === 'unknown' ||
+        (parsed.kind === 'app' && parsed.view === 'tools' && !parsed.toolId);
+
+      if (!user.organizationProfile && isOwnerOfActiveOrg && isPersonalWorkspace && shouldAllowOnboarding) {
         setOnboardingOpen(true);
       }
     } catch (err: any) {
@@ -252,9 +414,7 @@ export default function App() {
   };
 
   const handleOpenManageTeams = () => {
-    setOnboardingOpen(false);
-    setAccountTabRequest({ tab: 'teams', key: Date.now() });
-    setActiveView('account');
+    navigateTo({ view: 'account', accountTab: 'teams' });
   };
 
   const handleToolCompleted = () => {
@@ -283,8 +443,7 @@ export default function App() {
         inviteOnlyMode={platformSettings.inviteOnlyMode}
         activeView={activeView}
         onChangeView={(view) => {
-          setOnboardingOpen(false);
-          setActiveView(view);
+          navigateTo({ view, toolId: view === 'tools' ? null : undefined });
         }}
         onOpenSignIn={handleGoogleSignIn}
         onOpenUpgrade={() => {
@@ -298,9 +457,7 @@ export default function App() {
         onDeclineTeamInvite={handleDeclineTeamInvite}
         onOpenManageTeams={handleOpenManageTeams}
         onOpenAccountTab={(tab) => {
-          setOnboardingOpen(false);
-          setAccountTabRequest({ tab, key: Date.now() });
-          setActiveView('account');
+          navigateTo({ view: 'account', accountTab: tab });
         }}
       />
 
@@ -312,13 +469,12 @@ export default function App() {
             currentUser={currentUser}
             onSignedIn={(user) => {
               setCurrentUser(user);
+              currentUserRef.current = user;
               const cachedOrg = dataService.getCachedOrganization();
               if (cachedOrg) setCurrentOrganization(cachedOrg);
             }}
             onContinueToApp={() => {
-              setCurrentInviteId(null);
-              window.history.pushState({}, '', '/');
-              setActiveView('tools');
+              navigateTo({ view: 'tools', toolId: null });
             }}
           />
         </main>
@@ -348,6 +504,14 @@ export default function App() {
                     user={currentUser}
                     organization={currentOrganization}
                     inviteOnlyMode={platformSettings.inviteOnlyMode}
+                    selectedToolId={selectedToolId}
+                    onSelectToolId={(toolId) => {
+                      setSelectedToolId(toolId);
+                      const nextPath = buildAppPath({ view: 'tools', toolId });
+                      if (typeof window !== 'undefined' && normalizePathname(window.location.pathname) !== nextPath) {
+                        window.history.pushState({}, '', nextPath);
+                      }
+                    }}
                     initialToolLaunch={pendingToolLaunch}
                     onClearInitialToolLaunch={() => setPendingToolLaunch(null)}
                     onUsageUpdated={(newOrgUsage, newMemberUsage, isSuccessfulGeneration = true, _planLimit, unlimitedGenerations) => {
@@ -378,12 +542,10 @@ export default function App() {
                       setUpgradeModalOpen(true);
                     }}
                     onEditProfile={() => {
-                      setAccountTabRequest({ tab: 'profile', edit: true, key: Date.now() });
-                      setActiveView('account');
+                      navigateTo({ view: 'account', accountTab: 'profile', accountEdit: true });
                     }}
                     onViewProfile={() => {
-                      setAccountTabRequest({ tab: 'profile', key: Date.now() });
-                      setActiveView('account');
+                      navigateTo({ view: 'account', accountTab: 'profile' });
                     }}
                     onSavedToLibrary={() => {}}
                     onToolCompleted={handleToolCompleted}
@@ -395,10 +557,11 @@ export default function App() {
                 user={currentUser}
                 organization={currentOrganization}
                 onOpenToolWithInputs={(toolId, inputs) => {
-                  setPendingToolLaunch({ toolId, inputs, key: Date.now() });
-                  setActiveView('tools');
+                  const key = navKeyRef.current++;
+                  setPendingToolLaunch({ toolId, inputs, key });
+                  navigateTo({ view: 'tools', toolId });
                 }}
-                onNavigateToTools={() => setActiveView('tools')}
+                onNavigateToTools={() => navigateTo({ view: 'tools', toolId: null })}
               />
             )}
 
@@ -407,10 +570,11 @@ export default function App() {
                 user={currentUser}
                 organization={currentOrganization}
                 onRerun={(toolId, inputs) => {
-                  setPendingToolLaunch({ toolId, inputs, key: Date.now() });
-                  setActiveView('tools');
+                  const key = navKeyRef.current++;
+                  setPendingToolLaunch({ toolId, inputs, key });
+                  navigateTo({ view: 'tools', toolId });
                 }}
-                onNavigateToTools={() => setActiveView('tools')}
+                onNavigateToTools={() => navigateTo({ view: 'tools', toolId: null })}
               />
             )}
 
@@ -422,6 +586,12 @@ export default function App() {
                 pendingTeamInvites={pendingTeamInvites}
                 requestedTab={accountTabRequest}
                 inviteOnlyMode={platformSettings.inviteOnlyMode}
+                onTabChange={(tab) => {
+                  const nextPath = buildAppPath({ view: 'account', accountTab: tab });
+                  if (typeof window !== 'undefined' && normalizePathname(window.location.pathname) !== nextPath) {
+                    window.history.pushState({}, '', nextPath);
+                  }
+                }}
                 onOpenUpgrade={() => {
                   if (platformSettings.inviteOnlyMode) return;
                   setUpgradeReason('upgrade_click');
@@ -438,8 +608,8 @@ export default function App() {
                 onCreateTeam={(name) => handleCreateTeam(name, true)}
                 onAcceptTeamInvite={handleAcceptTeamInvite}
                 onDeclineTeamInvite={handleDeclineTeamInvite}
-                onNavigateToTools={() => setActiveView('tools')}
-                onNavigateToLibrary={() => setActiveView('library')}
+                onNavigateToTools={() => navigateTo({ view: 'tools', toolId: null })}
+                onNavigateToLibrary={() => navigateTo({ view: 'library' })}
               />
             )}
 
@@ -448,6 +618,12 @@ export default function App() {
                 currentUser={currentUser}
                 inviteOnlyMode={platformSettings.inviteOnlyMode}
                 requestedTab={adminTabRequest}
+                onTabChange={(tab) => {
+                  const nextPath = buildAppPath({ view: 'admin', adminTab: tab });
+                  if (typeof window !== 'undefined' && normalizePathname(window.location.pathname) !== nextPath) {
+                    window.history.pushState({}, '', nextPath);
+                  }
+                }}
                 onPlatformSettingsChanged={setPlatformSettings}
                 onViewReceipt={(inv) => setActiveReceipt(inv)}
               />
