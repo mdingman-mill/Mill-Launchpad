@@ -14,6 +14,7 @@ import { billingService } from '../services/billingService';
 import { authService } from '../services/authService';
 import { generateActivityReportPdf } from '../utils/activityReportPdf';
 import { OrganizationProfileForm } from './OrganizationProfileForm';
+import { BrandRulesSection } from './BrandRulesSection';
 import {
   CreditCard,
   Zap,
@@ -1908,94 +1909,102 @@ export const AccountBillingView: React.FC<AccountBillingViewProps> = ({
             }}
           />
         ) : (
-          <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
-              <div className="flex items-center gap-4">
-                <img
-                  src={user.avatar}
-                  alt={user.name}
-                  className="w-14 h-14 rounded-full object-cover border border-slate-200"
-                />
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">{user.name}</h3>
-                  <p className="text-xs text-slate-500">{user.email}</p>
-                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                    <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-slate-100 text-slate-700">
-                      Active Team Role: {activeWorkspaceRole}
-                    </span>
-                    {user.role !== 'member' && (
-                      <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-rose-50 text-rose-700 border border-rose-200">
-                        App Role: {user.role.replace('_', ' ')}
+          <div className="space-y-6">
+            <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-6">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
+                <div className="flex items-center gap-4">
+                  <img
+                    src={user.avatar}
+                    alt={user.name}
+                    className="w-14 h-14 rounded-full object-cover border border-slate-200"
+                  />
+                  <div>
+                    <h3 className="text-base font-bold text-slate-900">{user.name}</h3>
+                    <p className="text-xs text-slate-500">{user.email}</p>
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                      <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-slate-100 text-slate-700">
+                        Active Team Role: {activeWorkspaceRole}
                       </span>
-                    )}
+                      {user.role !== 'member' && (
+                        <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-rose-50 text-rose-700 border border-rose-200">
+                          App Role: {user.role.replace('_', ' ')}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              {isActiveWorkspaceOwner ? (
-                <button
-                  type="button"
-                  onClick={() => setIsEditingProfile(true)}
-                  className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5 self-start sm:self-auto cursor-pointer"
-                >
-                  <Edit2 className="w-3.5 h-3.5" />
-                  <span>Edit Organization Details</span>
-                </button>
-              ) : (
-                <div className="px-3.5 py-2 rounded-xl bg-slate-100 text-slate-600 text-xs font-semibold border border-slate-200 inline-flex items-center gap-1.5 self-start sm:self-auto">
-                  <Lock className="w-3.5 h-3.5 text-slate-500" />
-                  <span>Only the team owner can edit the brand profile</span>
-                </div>
-              )}
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100 sm:col-span-2">
-                <span className="text-[10px] font-bold uppercase text-slate-400">Organization Name</span>
-                <p className="font-bold text-slate-900 mt-1">
-                  {user.organizationProfile?.orgName || activeWorkspaceOrg?.name || 'Not configured yet'}
-                </p>
-                <p className="text-slate-500 mt-0.5">
-                  {user.organizationProfile?.website || activeWorkspaceOrg?.website || 'No website provided'}
-                </p>
-              </div>
-
-              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100 sm:col-span-2">
-                <span className="text-[10px] font-bold uppercase text-slate-400">What they do</span>
-                <p className="text-slate-700 mt-1">
-                  {user.organizationProfile?.whatTheyDo || activeWorkspaceOrg?.whatTheyDo || 'Not configured yet'}
-                </p>
-              </div>
-
-              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100">
-                <span className="text-[10px] font-bold uppercase text-slate-400">Target Audience</span>
-                <p className="text-slate-700 mt-1">
-                  {user.organizationProfile?.targetAudience || activeWorkspaceOrg?.targetAudience || 'Not configured yet'}
-                </p>
-              </div>
-
-              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100">
-                <span className="text-[10px] font-bold uppercase text-slate-400">Brand Tones</span>
-                <p className="text-slate-700 mt-1 font-semibold">
-                  {user.organizationProfile?.brandTone?.join(', ') ||
-                    activeWorkspaceOrg?.brandTone?.join(', ') ||
-                    'Not configured yet'}
-                </p>
-              </div>
-
-              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100 sm:col-span-2">
-                <span className="text-[10px] font-bold uppercase text-slate-400">Top 6-Month Goals</span>
-                {(user.organizationProfile?.goals || activeWorkspaceOrg?.goals)?.length ? (
-                  <ul className="list-disc list-inside text-slate-700 mt-1 space-y-0.5">
-                    {(user.organizationProfile?.goals || activeWorkspaceOrg?.goals)?.map((g, idx) => (
-                      <li key={idx}>{g}</li>
-                    ))}
-                  </ul>
+                {isActiveWorkspaceOwner ? (
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingProfile(true)}
+                    className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5 self-start sm:self-auto cursor-pointer"
+                  >
+                    <Edit2 className="w-3.5 h-3.5" />
+                    <span>Edit Organization Details</span>
+                  </button>
                 ) : (
-                  <p className="text-slate-500 mt-1">No goals configured yet.</p>
+                  <div className="px-3.5 py-2 rounded-xl bg-slate-100 text-slate-600 text-xs font-semibold border border-slate-200 inline-flex items-center gap-1.5 self-start sm:self-auto">
+                    <Lock className="w-3.5 h-3.5 text-slate-500" />
+                    <span>Only the team owner can edit the brand profile</span>
+                  </div>
                 )}
               </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100 sm:col-span-2">
+                  <span className="text-[10px] font-bold uppercase text-slate-400">Organization Name</span>
+                  <p className="font-bold text-slate-900 mt-1">
+                    {user.organizationProfile?.orgName || activeWorkspaceOrg?.name || 'Not configured yet'}
+                  </p>
+                  <p className="text-slate-500 mt-0.5">
+                    {user.organizationProfile?.website || activeWorkspaceOrg?.website || 'No website provided'}
+                  </p>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100 sm:col-span-2">
+                  <span className="text-[10px] font-bold uppercase text-slate-400">What they do</span>
+                  <p className="text-slate-700 mt-1">
+                    {user.organizationProfile?.whatTheyDo || activeWorkspaceOrg?.whatTheyDo || 'Not configured yet'}
+                  </p>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100">
+                  <span className="text-[10px] font-bold uppercase text-slate-400">Target Audience</span>
+                  <p className="text-slate-700 mt-1">
+                    {user.organizationProfile?.targetAudience || activeWorkspaceOrg?.targetAudience || 'Not configured yet'}
+                  </p>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100">
+                  <span className="text-[10px] font-bold uppercase text-slate-400">Brand Tones</span>
+                  <p className="text-slate-700 mt-1 font-semibold">
+                    {user.organizationProfile?.brandTone?.join(', ') ||
+                      activeWorkspaceOrg?.brandTone?.join(', ') ||
+                      'Not configured yet'}
+                  </p>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100 sm:col-span-2">
+                  <span className="text-[10px] font-bold uppercase text-slate-400">Top 6-Month Goals</span>
+                  {(user.organizationProfile?.goals || activeWorkspaceOrg?.goals)?.length ? (
+                    <ul className="list-disc list-inside text-slate-700 mt-1 space-y-0.5">
+                      {(user.organizationProfile?.goals || activeWorkspaceOrg?.goals)?.map((g, idx) => (
+                        <li key={idx}>{g}</li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="text-slate-500 mt-1">No goals configured yet.</p>
+                  )}
+                </div>
+              </div>
             </div>
+
+            <BrandRulesSection
+              organization={activeWorkspaceOrg}
+              isOwner={isActiveWorkspaceOwner}
+              onOrganizationUpdated={onOrganizationUpdated}
+            />
           </div>
         ))}
 

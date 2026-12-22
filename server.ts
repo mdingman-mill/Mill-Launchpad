@@ -8,6 +8,9 @@ import { initializeApp, getApps, cert } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { FieldValue, getFirestore, initializeFirestore } from 'firebase-admin/firestore';
 import { createHash } from 'crypto';
+import Busboy from 'busboy';
+import mammoth from 'mammoth';
+import { extractText as extractPdfText } from 'unpdf';
 
 dotenv.config();
 
@@ -390,7 +393,7 @@ const REQUIRED_TOOL_FIELDS: Record<string, string[]> = {
   'website-copy': ['pageType', 'primaryConversionGoal'],
   'donor-appeal': ['campaignName', 'fundingTarget'],
   'pitch-launch': ['tractionMilestones', 'theAsk'],
-  'keywords-content': ['primarySearchTopic', 'geographicFocus'],
+  'keywords-content': ['mainSearchTopic', 'serviceCategory', 'geographicFocus'],
 };
 
 interface UsageSummaryPayload {
@@ -692,6 +695,13 @@ function normalizeOrganizationRecord(orgId: string, data: any): any {
     ...(Array.isArray(data?.brandTone) ? { brandTone: data.brandTone } : {}),
     ...(data?.budget ? { budget: data.budget } : {}),
     ...(data?.website ? { website: data.website } : {}),
+    ...(Array.isArray(data?.preferredSocialPlatforms) ? { preferredSocialPlatforms: data.preferredSocialPlatforms } : {}),
+    ...(typeof data?.brandRulesSummary === 'string' && data.brandRulesSummary.trim()
+      ? { brandRulesSummary: data.brandRulesSummary }
+      : {}),
+    ...(data?.brandRulesMeta && typeof data.brandRulesMeta === 'object'
+      ? { brandRulesMeta: data.brandRulesMeta }
+      : {}),
     ...(data?.createdAt ? { createdAt: data.createdAt } : {}),
     ...(data?.updatedAt ? { updatedAt: data.updatedAt } : {}),
   };
@@ -2516,6 +2526,8 @@ export async function handleCreateInviteRequest(
       typeof body?.organizationName === 'string' ? body.organizationName.trim().slice(0, 150) : '';
     const website = typeof body?.website === 'string' ? body.website.trim().slice(0, 300) : '';
     const notes = typeof body?.notes === 'string' ? body.notes.trim().slice(0, 1000) : '';
+    const interestedTool =
+      typeof body?.interestedTool === 'string' ? body.interestedTool.trim().slice(0, 120) : '';
 
     if (!name || name.length < 2) {
       return { status: 400, data: { error: 'Please enter your full name.' } };
@@ -2563,6 +2575,7 @@ export async function handleCreateInviteRequest(
           organizationName,
           website,
           notes,
+          ...(interestedTool ? { interestedTool } : {}),
           status: 'pending',
           createdAt: nowIso,
           updatedAt: nowIso,
@@ -4750,7 +4763,9 @@ export async function handleGeminiGenerate(
   }
 
   const userId = verifiedUser.uid;
-  const { toolId, toolName, organizationProfile, userInputs } = body || {};
+  const { toolId, toolName, organizationProfile, userInputs, refineDirection: rawRefineDirection } = body || {};
+  const refineDirection =
+    typeof rawRefineDirection === 'string' ? rawRefineDirection.trim().slice(0, 2000) : '';
 
   if (!toolId || typeof toolId !== 'string' || !VALID_TOOL_IDS.has(toolId)) {
     const usage = await getOrgUsageSummary(userId, verifiedUser);
@@ -4764,10 +4779,38 @@ export async function handleGeminiGenerate(
   }
 
   // 2. Validate required tool inputs before rate limiting or quota reservation (no charge)
+  const ALLOWED_SOCIAL_PLATFORMS = ['Facebook', 'Instagram', 'TikTok', 'LinkedIn', 'X'];
+  const ALLOWED_WEBSITE_SECTIONS = [
+    'Hero',
+    'About',
+    'Products / Programs / Services',
+    'Proof',
+    'FAQ',
+    'Call to Action',
+  ];
+  const parseListFromInput = (raw: unknown, allowed: string[]): string[] => {
+    const arr = Array.isArray(raw)
+      ? raw.map((x) => String(x ?? '').trim())
+      : typeof raw === 'string'
+      ? raw.split(',').map((x) => x.trim())
+      : [];
+    const allowedMap = new Map(allowed.map((a) => [a.toLowerCase(), a]));
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const item of arr) {
+      const canonical = allowedMap.get(item.toLowerCase());
+      if (canonical && !seen.has(canonical)) {
+        seen.add(canonical);
+        out.push(canonical);
+      }
+    }
+    return out;
+  };
+
   const requiredFields = REQUIRED_TOOL_FIELDS[toolId] || [];
-  const rawInputsObj = userInputs && typeof userInputs === 'object' ? userInputs : {};
+  const rawInputsObj = (userInputs && typeof userInputs === 'object' ? userInputs : {}) as Record<string, unknown>;
   const missingFields = requiredFields.filter((fieldKey) => {
-    const rawVal = (rawInputsObj as Record<string, unknown>)[fieldKey];
+    const rawVal = rawInputsObj[fieldKey];
     return typeof rawVal !== 'string' ? !String(rawVal ?? '').trim() : !rawVal.trim();
   });
   if (missingFields.length > 0) {
@@ -4777,6 +4820,51 @@ export async function handleGeminiGenerate(
       errorData: {
         error: GENERATION_ERROR_MESSAGES.missingInputs,
         missingFields,
+        ...attachUsageFields(usage),
+      },
+    };
+  }
+
+  // Tool-specific conditional validation before charging any credits
+  const selectedSocialPlatforms =
+    toolId === 'social-generator' ? parseListFromInput(rawInputsObj.platforms, ALLOWED_SOCIAL_PLATFORMS) : [];
+  if (toolId === 'social-generator' && selectedSocialPlatforms.length === 0) {
+    const usage = await getOrgUsageSummary(userId, verifiedUser);
+    return {
+      errorStatus: 400,
+      errorData: {
+        error: 'Please select at least one social platform.',
+        missingFields: ['platforms'],
+        ...attachUsageFields(usage),
+      },
+    };
+  }
+
+  const isFullMonthSocial =
+    toolId === 'social-generator' &&
+    typeof rawInputsObj.socialLength === 'string' &&
+    rawInputsObj.socialLength.trim().toLowerCase() === 'full month';
+  const creditCost = isFullMonthSocial ? 4 : 1;
+
+  const rawWebsitePageType =
+    toolId === 'website-copy' && typeof rawInputsObj.pageType === 'string'
+      ? rawInputsObj.pageType.trim()
+      : '';
+  const normalizedWebsitePageType =
+    rawWebsitePageType === 'Services / Programs Breakdown'
+      ? 'Products / Programs / Services'
+      : rawWebsitePageType;
+  if (
+    toolId === 'website-copy' &&
+    normalizedWebsitePageType === 'About Us & Founder Story' &&
+    !String(rawInputsObj.founderName ?? '').trim()
+  ) {
+    const usage = await getOrgUsageSummary(userId, verifiedUser);
+    return {
+      errorStatus: 400,
+      errorData: {
+        error: 'Please enter the founder name.',
+        missingFields: ['founderName'],
         ...attachUsageFields(usage),
       },
     };
@@ -4813,6 +4901,17 @@ export async function handleGeminiGenerate(
   //    (load agencySettings concurrently to minimize pre-stream latency on serverless)
   const userRef = adminDb.collection('users').doc(userId);
   let resolvedOrgId = `org_${userId}`;
+  let resolvedOrgDoc: {
+    name?: string;
+    website?: string;
+    type?: string;
+    whatTheyDo?: string;
+    targetAudience?: string;
+    goals?: string[];
+    brandTone?: string[];
+    budget?: string;
+    brandRulesSummary?: string;
+  } = {};
   let resolvedUserName = verifiedUser.name || verifiedUser.email?.split('@')[0] || 'Member';
   let currentUsage: UsageSummaryPayload = {
     orgGenerationsUsedThisMonth: 0,
@@ -4894,7 +4993,7 @@ export async function handleGeminiGenerate(
         memberUsed = 0;
       }
 
-      if (!isUnlimitedQuota && orgUsed >= planLimit) {
+      if (!isUnlimitedQuota && orgUsed + creditCost > planLimit) {
         blockedUsageFor403 = {
           orgGenerationsUsedThisMonth: orgUsed,
           memberGenerationsUsedThisMonth: memberUsed,
@@ -4902,24 +5001,30 @@ export async function handleGeminiGenerate(
           unlimitedGenerations: isUnlimitedQuota,
           billingResetDate: orgResetDate,
         };
+        const remainingCredits = Math.max(0, planLimit - orgUsed);
         throw new HttpError(
           403,
-          `Your team has used all ${planLimit} generations this month. Your limit resets on ${formatResetDateForMessage(orgResetDate)}.`
+          creditCost > 1
+            ? `This Full month calendar uses ${creditCost} credits, and your team has ${remainingCredits} remaining this month. Your limit resets on ${formatResetDateForMessage(orgResetDate)}.`
+            : `Your team has used all ${planLimit} generations this month. Your limit resets on ${formatResetDateForMessage(orgResetDate)}.`
         );
       }
 
-      const newOrgUsage = orgUsed + 1;
-      const newMemberUsage = memberUsed + 1;
+      const newOrgUsage = orgUsed + creditCost;
+      const newMemberUsage = memberUsed + creditCost;
       const previousTotal =
         typeof userData.totalGenerations === 'number'
           ? userData.totalGenerations
           : memberUsed;
-      const newTotal = previousTotal + 1;
+      const newTotal = previousTotal + creditCost;
       const nowIso = new Date().toISOString();
 
       transaction.update(orgRef, {
         generationsUsedThisMonth: newOrgUsage,
         billingResetDate: orgResetDate,
+        ...(toolId === 'social-generator' && selectedSocialPlatforms.length > 0
+          ? { preferredSocialPlatforms: selectedSocialPlatforms }
+          : {}),
         updatedAt: nowIso,
       });
 
@@ -4937,6 +5042,18 @@ export async function handleGeminiGenerate(
       );
 
       resolvedOrgId = orgId;
+      resolvedOrgDoc = {
+        name: typeof orgData?.name === 'string' ? orgData.name : undefined,
+        website: typeof orgData?.website === 'string' ? orgData.website : undefined,
+        type: typeof orgData?.type === 'string' ? orgData.type : undefined,
+        whatTheyDo: typeof orgData?.whatTheyDo === 'string' ? orgData.whatTheyDo : undefined,
+        targetAudience: typeof orgData?.targetAudience === 'string' ? orgData.targetAudience : undefined,
+        goals: Array.isArray(orgData?.goals) ? orgData.goals : undefined,
+        brandTone: Array.isArray(orgData?.brandTone) ? orgData.brandTone : undefined,
+        budget: typeof orgData?.budget === 'string' ? orgData.budget : undefined,
+        brandRulesSummary:
+          typeof orgData?.brandRulesSummary === 'string' ? orgData.brandRulesSummary : undefined,
+      };
       resolvedUserName = truncateString(
         userData.name || verifiedUser?.name || userData.email?.split('@')[0] || verifiedUser?.email?.split('@')[0] || 'Member',
         150
@@ -4951,7 +5068,7 @@ export async function handleGeminiGenerate(
       creditReserved = true;
     });
   } catch (txErr: any) {
-    if (txErr.status === 403 || txErr.message?.includes('used all')) {
+    if (txErr.status === 403 || txErr.message?.includes('used all') || txErr.message?.includes('credits')) {
       console.warn(`[Access/Quota Blocked] User ${userId}: ${txErr.message}`);
       const usage = blockedUsageFor403 || (await getOrgUsageSummary(userId, verifiedUser));
       return {
@@ -4989,10 +5106,10 @@ export async function handleGeminiGenerate(
         const refundNowIso = new Date().toISOString();
 
         const currentOrgVal = orgSnap.exists ? Number(orgSnap.data()?.generationsUsedThisMonth || 0) : currentUsage.orgGenerationsUsedThisMonth;
-        const nextOrgVal = Math.max(0, currentOrgVal - 1);
+        const nextOrgVal = Math.max(0, currentOrgVal - creditCost);
 
         const currentMemberVal = userSnap.exists ? Number(userSnap.data()?.generationsUsedThisMonth || 0) : currentUsage.memberGenerationsUsedThisMonth;
-        const nextMemberVal = Math.max(0, currentMemberVal - 1);
+        const nextMemberVal = Math.max(0, currentMemberVal - creditCost);
 
         if (orgSnap.exists) {
           tx.update(orgRef, {
@@ -5008,7 +5125,7 @@ export async function handleGeminiGenerate(
             updatedAt: refundNowIso,
           };
           if (typeof userData.totalGenerations === 'number') {
-            userPatch.totalGenerations = Math.max(0, userData.totalGenerations - 1);
+            userPatch.totalGenerations = Math.max(0, userData.totalGenerations - creditCost);
           }
           tx.set(userRef, userPatch, { merge: true });
         }
@@ -5021,7 +5138,7 @@ export async function handleGeminiGenerate(
       });
 
       console.log(
-        `[Quota Refund] Refunded 1 credit for org ${resolvedOrgId} (usage=${currentUsage.orgGenerationsUsedThisMonth}/${currentUsage.planLimit}) and user ${userId} (memberUsage=${currentUsage.memberGenerationsUsedThisMonth}). Reason: ${reason}`
+        `[Quota Refund] Refunded ${creditCost} credit(s) for org ${resolvedOrgId} (usage=${currentUsage.orgGenerationsUsedThisMonth}/${currentUsage.planLimit}) and user ${userId} (memberUsage=${currentUsage.memberGenerationsUsedThisMonth}). Reason: ${reason}`
       );
     } catch (refundErr: any) {
       console.error(
@@ -5035,54 +5152,215 @@ export async function handleGeminiGenerate(
   const safeToolName = truncateString(toolName || toolId, 120);
   console.log(`[Gemini Request] Started generation for "${safeToolName}" (${toolId}) by user ${userId} at ${new Date().toISOString()}`);
 
-  const orgName = truncateString(organizationProfile?.orgName || 'Our Organization', 200);
-  const orgType = truncateString(organizationProfile?.type || '', 50);
-  const whatTheyDo = truncateString(organizationProfile?.whatTheyDo || '', 2000);
-  const audience = truncateString(organizationProfile?.targetAudience || '', 1000);
-  const goals = Array.isArray(organizationProfile?.goals)
-    ? organizationProfile.goals.slice(0, 20).map((g: unknown) => truncateString(g, 300))
-    : truncateString(organizationProfile?.goals || '', 1000);
-  const brandTone = Array.isArray(organizationProfile?.brandTone)
-    ? organizationProfile.brandTone.slice(0, 10).map((t: unknown) => truncateString(t, 60)).join(', ') || 'Professional, Inspiring'
-    : 'Professional, Inspiring';
-  const budget = truncateString(organizationProfile?.budget || 'Under $500/month', 200);
+  const isLowQualityOrgName = (candidate: string): boolean => {
+    const trimmed = candidate.trim();
+    if (!trimmed) return true;
+    if (/\bworkspace\b/i.test(trimmed)) return true;
+    if (/^[A-Z0-9]{1,3}$/.test(trimmed)) return true;
+    return false;
+  };
+  const stripWorkspaceSuffix = (candidate: string): string =>
+    candidate
+      .trim()
+      .replace(/(?:'s|’s)?\s+workspace$/i, '')
+      .trim();
+  const resolveBrandOrgName = (...candidates: Array<unknown>): string => {
+    const cleaned = candidates
+      .map((c) => (typeof c === 'string' ? c.trim() : ''))
+      .filter(Boolean);
+    const full = cleaned.find((c) => !isLowQualityOrgName(c));
+    if (full) return truncateString(full, 200);
+    const nonWorkspace = cleaned.find((c) => !/\bworkspace\b/i.test(c));
+    if (nonWorkspace) return truncateString(nonWorkspace, 200);
+    for (const c of cleaned) {
+      const stripped = stripWorkspaceSuffix(c);
+      if (stripped) return truncateString(stripped, 200);
+    }
+    return 'the organization';
+  };
+
+  const orgName = resolveBrandOrgName(
+    organizationProfile?.orgName,
+    resolvedOrgDoc?.name
+  );
+  const orgType = truncateString(
+    (typeof organizationProfile?.type === 'string' && organizationProfile.type.trim()) ||
+      resolvedOrgDoc?.type ||
+      '',
+    50
+  );
+  const isNonprofit = orgType.toLowerCase() === 'nonprofit';
+  const audienceTerm = isNonprofit ? 'donors' : 'customers';
+  const audienceTermSingular = isNonprofit ? 'donor' : 'customer';
+  const brandWebsite = truncateString(
+    (typeof organizationProfile?.website === 'string' && organizationProfile.website.trim()) ||
+      resolvedOrgDoc?.website ||
+      '',
+    500
+  );
+  const whatTheyDo = truncateString(
+    (typeof organizationProfile?.whatTheyDo === 'string' && organizationProfile.whatTheyDo.trim()) ||
+      resolvedOrgDoc?.whatTheyDo ||
+      '',
+    2000
+  );
+  const audience = truncateString(
+    (typeof organizationProfile?.targetAudience === 'string' && organizationProfile.targetAudience.trim()) ||
+      resolvedOrgDoc?.targetAudience ||
+      '',
+    1000
+  );
+  const rawGoals =
+    Array.isArray(organizationProfile?.goals) && organizationProfile.goals.length > 0
+      ? organizationProfile.goals
+      : Array.isArray(resolvedOrgDoc?.goals)
+      ? resolvedOrgDoc.goals
+      : organizationProfile?.goals || '';
+  const goals = Array.isArray(rawGoals)
+    ? rawGoals.slice(0, 20).map((g: unknown) => truncateString(g, 300))
+    : truncateString(rawGoals, 1000);
+  const rawBrandTone =
+    Array.isArray(organizationProfile?.brandTone) && organizationProfile.brandTone.length > 0
+      ? organizationProfile.brandTone
+      : Array.isArray(resolvedOrgDoc?.brandTone) && resolvedOrgDoc.brandTone.length > 0
+      ? resolvedOrgDoc.brandTone
+      : [];
+  const brandTone =
+    rawBrandTone
+      .slice(0, 10)
+      .map((t: unknown) => truncateString(t, 60))
+      .filter(Boolean)
+      .join(', ') || 'Professional, Inspiring';
+  const budget = truncateString(
+    (typeof organizationProfile?.budget === 'string' && organizationProfile.budget.trim()) ||
+      resolvedOrgDoc?.budget ||
+      'Under $500/month',
+    200
+  );
   const sanitizedUserInputs =
     userInputs && typeof userInputs === 'object'
       ? Object.entries(userInputs)
-          .slice(0, 20)
+          .slice(0, 25)
           .reduce<Record<string, string>>((acc, [k, v]) => {
-            acc[truncateString(k, 100)] = truncateString(v, 4000);
+            const key = truncateString(k, 100);
+            if (Array.isArray(v)) {
+              if (key === 'offerings') {
+                acc[key] = truncateString(JSON.stringify(v), 8000);
+              } else {
+                acc[key] = truncateString(v.map((item) => String(item ?? '').trim()).filter(Boolean).join(', '), 2000);
+              }
+            } else {
+              acc[key] = truncateString(v, key === 'offerings' ? 8000 : 4000);
+            }
             return acc;
           }, {})
       : {};
 
+  // Normalize LP-031 selected social platforms
+  if (toolId === 'social-generator') {
+    sanitizedUserInputs.platforms = selectedSocialPlatforms.join(', ');
+    sanitizedUserInputs.socialLength = isFullMonthSocial ? 'Full month' : 'Single set';
+  }
+
+  // Normalize LP-034 / LP-035 / LP-036 website-copy fields
+  const selectedWebsiteSections =
+    toolId === 'website-copy'
+      ? parseListFromInput(rawInputsObj.pageSections, ALLOWED_WEBSITE_SECTIONS)
+      : [];
+  if (toolId === 'website-copy') {
+    sanitizedUserInputs.pageType = normalizedWebsitePageType;
+    if (selectedWebsiteSections.length > 0) {
+      sanitizedUserInputs.pageSections = selectedWebsiteSections.join(', ');
+    }
+  }
+  const parsedWebsiteOfferings: Array<{ name: string; keyPoints: string }> = [];
+  if (toolId === 'website-copy' && rawInputsObj.offerings) {
+    let rawOfferingsArr: unknown = rawInputsObj.offerings;
+    if (typeof rawOfferingsArr === 'string') {
+      try {
+        rawOfferingsArr = JSON.parse(rawOfferingsArr);
+      } catch {
+        rawOfferingsArr = [];
+      }
+    }
+    if (Array.isArray(rawOfferingsArr)) {
+      for (const item of rawOfferingsArr.slice(0, 8)) {
+        if (item && typeof item === 'object') {
+          const name = truncateString((item as any).name ?? '', 200);
+          const keyPoints = truncateString((item as any).keyPoints ?? '', 1000);
+          if (name || keyPoints) {
+            parsedWebsiteOfferings.push({ name, keyPoints });
+          }
+        }
+      }
+    }
+  }
+
+  // Normalize LP-040 geographic scope for keywords-content (US only, never Global)
+  if (toolId === 'keywords-content' && sanitizedUserInputs.geographicFocus) {
+    if (/global/i.test(sanitizedUserInputs.geographicFocus)) {
+      sanitizedUserInputs.geographicFocus = 'Nationwide (US)';
+    }
+  }
+
+  // Parse LP-027 comma-separated competitors for brand-foundations
+  const parsedCompetitors =
+    toolId === 'brand-foundations' && sanitizedUserInputs.primaryCompetitorOrAlternative
+      ? sanitizedUserInputs.primaryCompetitorOrAlternative
+          .split(',')
+          .map((c) => c.trim())
+          .filter(Boolean)
+      : [];
+
+  // Resolve LP-033 email-writer CTA link and sender name defaults
+  const effectiveEmailCtaUrl =
+    toolId === 'email-writer'
+      ? truncateString((sanitizedUserInputs.ctaUrl || '').trim() || brandWebsite, 500)
+      : '';
+  const effectiveEmailSenderName =
+    toolId === 'email-writer'
+      ? truncateString((sanitizedUserInputs.senderName || '').trim() || resolvedUserName, 150)
+      : resolvedUserName;
+
   const agencySettings = await agencySettingsPromise;
   const houseStyleGuide =
     (agencySettings?.houseStyleGuide || '').trim() || DEFAULT_HOUSE_STYLE_GUIDE;
+  const brandRulesSummary = truncateString(resolvedOrgDoc?.brandRulesSummary || '', 16000).trim();
+  const brandRulesBlock = brandRulesSummary
+    ? `\n\nORGANIZATION BRAND RULES (from uploaded brand guidelines and talking points):\nWhen these Brand Rules conflict with the general House Style Guide above, ALWAYS follow these Brand Rules.\n${brandRulesSummary}`
+    : '';
 
-  const systemInstruction = `You are the Senior Marketing Strategist and Creative Director at Millennium Agency (mill.agency), an elite branding and growth agency.
+  const systemInstruction = `You are the Senior Marketing Strategist and Creative Director at Millennium Agency (mill.agency), an elite branding and growth agency serving US organizations.
 You are generating real, production-ready, custom marketing assets for "${orgName}"${orgType ? `, a ${orgType}` : ''}.
 
 AGENCY QUALITY STANDARDS:
-1. CUSTOM & SPECIFIC: Write REAL, compelling, finished copy tailored to this specific organization. Do NOT use generic placeholder templates (such as "[Pillar 1 Title]" or "[Insert problem here]")—write the actual thoughtful copy based on what this organization does!
-2. GROUNDED & AUTHENTIC: Never invent fake awards, fake statistical studies, or fake client testimonials. Where a specific internal date, metric, or donor name will be required, use clear brackets such as [Insert Launch Date] or [$X Target].
+1. CUSTOM & SPECIFIC: Write REAL, compelling, finished copy tailored to "${orgName}". Always use the exact full organization name "${orgName}"—never abbreviate it to initials, use an avatar label, or append the word "workspace". Do NOT use generic placeholder templates (such as "[Pillar 1 Title]" or "[Insert problem here]")—write the actual thoughtful copy based on what this organization does!
+2. GROUNDED & AUTHENTIC: Never invent fake awards, fake statistical studies, or fake client testimonials. Where a specific internal date, metric, or ${audienceTermSingular} name will be required, use clear brackets such as [Insert Launch Date] or [$X Target].
 3. FACTUAL GROUNDING & NO INVENTED CLAIMS:
    - Use only facts from the user's inputs, the organization profile, and the brand profile. Never add product details, ingredients, health or safety claims, certifications, origin stories, timelines, results, or comparisons that were not provided.
    - If a claim would strengthen the copy but was not provided, write it as a bracketed placeholder for the client to verify, for example [Add a verified claim about ingredients].
    - Health, safety, medical, environmental, and financial claims are never stated as fact unless the user provided them word for word.
-   - Use names that are on file instead of placeholders: use "${resolvedUserName}" (the signed-in user's name) as the sender, and "${orgName}" as the organization name. Only use placeholders for details that are truly missing.
-4. BRAND VOICE: Match the requested brand tone: ${brandTone}. Be clear, punchy, persuasive, and encouraging.
-5. STRUCTURE: Use clean Markdown with headers (##, ###), bullet points, and blockquotes so the deliverable is immediately usable. Start directly with the deliverable's title as a # heading. No introduction or closing remarks to the user (for example, never start with 'Here are...'). Use --- only between major sections.
+   - Use names that are on file instead of placeholders: use "${effectiveEmailSenderName}" as the sender, and "${orgName}" as the organization name. NEVER write [Insert Founder Name], [Your Name], or similar placeholders when a name is on file. Only use placeholders for details that are truly missing.
+4. AUDIENCE TERMINOLOGY:
+   - ${isNonprofit ? 'This is a Nonprofit organization. Refer to the audience as "donors" (never "subscribers" or "customers").' : 'This is a business (not a nonprofit). Refer to the audience as "customers" (never "subscribers", "donors", or "nonprofits").'}
+5. BRAND VOICE: Match the requested brand tone: ${brandTone}. Be clear, punchy, persuasive, and encouraging.
+6. STRUCTURE: Use clean Markdown with headers (##, ###), bullet points, and blockquotes so the deliverable is immediately usable. Start directly with the deliverable's title as a # heading. No introduction or closing remarks to the user (for example, never start with 'Here are...'). Use --- only between major sections.
 
 HOUSE STYLE GUIDE:
-${houseStyleGuide}`;
+${houseStyleGuide}${brandRulesBlock}`;
 
   const toolPromptGuides: Record<string, string> = {
-    'brand-foundations': `Deliver a complete Brand Foundations Blueprint:
+    'brand-foundations': `Deliver a complete Brand Foundations Blueprint for ${orgName}:
 1. Core Mission Statement (refined and inspiring)
 2. Strategic Positioning Statement following the agency formula: "For [target audience] who [core need], ${orgName} is the [category] that [key benefit], unlike [alternatives] because [differentiator]."
 3. Core Value Proposition with 3 distinct pillars written in full.
-4. Three detailed Audience Personas (Decision Maker, Direct Supporter/User, Strategic Partner) with demographics, motivations, pain points, and specific tailored messages.`,
+4. Three detailed Audience Personas (Decision Maker, ${isNonprofit ? 'Direct Donor/Supporter' : 'Primary Customer/User'}, Strategic Partner) with demographics, motivations, pain points, and specific tailored messages.${
+      parsedCompetitors.length > 1
+        ? `\n5. Competitive Differentiation: The user listed ${parsedCompetitors.length} separate competitors/alternatives (${parsedCompetitors.join(', ')}). Address and differentiate ${orgName} against EACH competitor separately—never merge them into a single competitor name.`
+        : parsedCompetitors.length === 1
+        ? `\n5. Competitive Differentiation: Explicitly differentiate ${orgName} against ${parsedCompetitors[0]}.`
+        : ''
+    }`,
 
     'messaging-builder': `Deliver a complete Messaging & Pitch Toolkit:
 1. Four Tagline Options (Empowerment, Action-Oriented, Outcome-Focused, Bold).
@@ -5099,35 +5377,80 @@ ${houseStyleGuide}`;
 - Month 3 (Weeks 9-12): Conversion sprint, campaign push toward primary 6-month goals, and review.
 - Include weekly actionable tasks with estimated hours per week.`,
 
-    'social-generator': `Deliver a ready-to-publish Multi-Platform Social Media Suite:
-1. LinkedIn Post (thought-leadership, narrative hook, insight, and call to engagement).
-2. Instagram Post (visual carousel slide-by-slide copy from Slide 1 Hook to Slide 5 CTA, with hashtags).
-3. X / Twitter Thread (engaging 3-tweet hook and breakdown).
-4. Facebook / Community Post (warm, community-focused update with celebration).
-5. A 4-Week Thematic Content Calendar outline with weekly post topics.`,
+    'social-generator': (() => {
+      const unselected = ALLOWED_SOCIAL_PLATFORMS.filter((p) => !selectedSocialPlatforms.includes(p));
+      const platformFormatHints: Record<string, string> = {
+        LinkedIn: 'LinkedIn: thought-leadership narrative hook, practical insight, and call to engagement.',
+        Instagram: 'Instagram: visual caption or carousel slide-by-slide copy with suggested visual and relevant hashtags.',
+        Facebook: 'Facebook: warm, community-focused post with a clear conversation prompt.',
+        TikTok: 'TikTok: short video hook, brief script outline/beats (15-45 seconds), caption, and relevant hashtags.',
+        X: 'X: concise single post or punchy 3-post thread within character limits.',
+      };
+      const selectedSpecs = selectedSocialPlatforms
+        .map((p, idx) => `${idx + 1}. ${platformFormatHints[p] || p}`)
+        .join('\n');
+      return `Deliver a ready-to-publish Social Media Post Suite for ${orgName}:
+ONLY generate posts for these selected platforms: ${selectedSocialPlatforms.join(', ')}.
+${unselected.length > 0 ? `DO NOT generate posts or sections for these unselected platforms: ${unselected.join(', ')}.` : ''}
+${selectedSpecs}
+Include a brief 4-week thematic content calendar outline covering ONLY the selected platforms (${selectedSocialPlatforms.join(', ')}).`;
+    })(),
 
-    'email-writer': `Deliver an Email Campaign Suite:
+    'email-writer': `Deliver an Email Campaign Suite for ${orgName}:
 1. Five high-open-rate Subject Line options (Curiosity, Benefit, Story, Urgency, Short).
 2. Email 1: Welcome & Onboarding Note (warm, personal, setting expectations).
 3. Email 2: Story / Impact / Behind-the-Scenes Spotlight (emotional or analytical proof of value).
-4. Email 3: Direct Call-to-Action (driving signups, donations, or discovery calls).
-Include sender notes and preview text for each email.`,
+4. Email 3: Direct Call-to-Action (driving ${isNonprofit ? 'donations or supporter action' : 'purchases, bookings, signups, or inquiries'}).
+Include sender notes and preview text for each email.
+CALL-TO-ACTION RULES:
+- Choose natural CTA button/link text that fits ${orgName}'s business type and offering (for example: "Shop Now" for products/ecommerce, "Donate" for nonprofits, "Book a Call" for services/B2B, or "Learn More" for general information).
+- ${effectiveEmailCtaUrl ? `Link every primary CTA directly to this exact URL using Markdown link syntax, e.g. [Learn More](${effectiveEmailCtaUrl}). Never write a link placeholder when a URL is on file.` : 'No website or CTA URL was provided, so use a clear placeholder like [Add your call-to-action link].'}
+SENDER SIGN-OFF RULES:
+- Sign every email from "${effectiveEmailSenderName}". NEVER write [Insert Founder Name], [Your Name], or [Sender Name].`,
 
-    'website-copy': `Deliver a Website Copy & SEO Blueprint:
-1. SEO Title (under 60 chars) and Meta Description (under 155 chars) optimized for target keywords.
-2. Homepage Hero Section: Punchy Headline (H1), compelling Subheadline (H2), Primary CTA button text, and Secondary CTA.
-3. Problem & Solution Section: Explaining the status quo frustration and ${orgName}'s better approach.
-4. Three Feature / Program Pillars written out with benefit-driven copy.
-5. "About Us" Origin Hook: A powerful narrative introducing the founder's conviction and mission.`,
+    'website-copy': (() => {
+      const targetLen = sanitizedUserInputs.targetLength || 'Medium, about 600 words';
+      const activeSections =
+        selectedWebsiteSections.length > 0 ? selectedWebsiteSections : ALLOWED_WEBSITE_SECTIONS;
+      const excludedSections = ALLOWED_WEBSITE_SECTIONS.filter((s) => !activeSections.includes(s));
+      const baseRules = `Deliver Website Copy for the page "${normalizedWebsitePageType || 'Homepage Hero & Value Pillars'}" for ${orgName}:
+- Target length: ${targetLen}. Keep the total page body copy near this target length.
+- Include SEO Title (under 60 chars) and Meta Description (under 155 chars) at the top.
+- ONLY write the following selected page sections: ${activeSections.join(', ')}.
+${excludedSections.length > 0 ? `- DO NOT write these unselected sections: ${excludedSections.join(', ')}.` : ''}`;
 
-    'donor-appeal': `Deliver a Donor Appeal & Grant Narrative Blueprint:
-1. Direct Donor Appeal Letter: Emotionally resonant, focused on human impact, transparent about funding needs, with clear giving tiers ($50, $150, $500).
+      if (normalizedWebsitePageType === 'About Us & Founder Story') {
+        return `${baseRules}
+FOUNDER PAGE RULES:
+- Feature Founder Name: ${sanitizedUserInputs.founderName}${sanitizedUserInputs.founderTitle ? ` (${sanitizedUserInputs.founderTitle})` : ''}.
+- Founding story, key points, and credentials MUST come strictly from what the user provided and the brand profile. NEVER invent credentials, degrees, awards, employers, years of experience, or founding history.
+- If a helpful credential or story detail is missing, use a clear bracketed placeholder such as [Add founder credential or experience] rather than making it up.`;
+      }
+
+      if (normalizedWebsitePageType === 'Products / Programs / Services') {
+        return `${baseRules}
+PRODUCTS / PROGRAMS / SERVICES RULES:
+- Highlight each offering provided by the user below clearly and accurately using ONLY the facts and key points given. Never invent pricing, deliverables, features, or guarantees.
+- ${parsedWebsiteOfferings.length > 0 ? `User provided ${parsedWebsiteOfferings.length} offering(s):\n${parsedWebsiteOfferings.map((o, i) => `  ${i + 1}. ${o.name || '[Offering Name]'}${o.keyPoints ? ` — Key points: ${o.keyPoints}` : ''}`).join('\n')}` : 'No specific offerings were entered yet; structure the copy around the brand profile and insert [Add offering details] where specifics are missing.'}`;
+      }
+
+      return `${baseRules}
+- Use clear hierarchy (H1, H2, subcopy, and clear CTA button text aligned with the conversion goal).`;
+    })(),
+
+    'donor-appeal': (() => {
+      const targetLen = sanitizedUserInputs.targetLength || 'Medium, about 600 words';
+      return `Deliver a Donor Appeal & Grant Narrative Blueprint for ${orgName}:
+- Target length for the primary appeal letter: ${targetLen}.
+- STRICT FACT & FIGURE RULE: Use ONLY facts, dollar amounts, and impact figures explicitly entered by the user or on the brand profile. NEVER invent statistics, percentages, beneficiary counts, or giving-tier impact claims (e.g. never invent "$50 feeds 10 families"). Whenever an impact figure, goal amount, or metric is missing, write a bracketed placeholder such as [Add impact figure] or [Add goal amount].
+1. Direct Donor Appeal Letter: Emotionally resonant, donor-centered, grounded in the provided campaign goal, goal amount, key points, and featured story. Include clear giving tiers using placeholders like [Add gift impact] if no dollar-to-impact figures were provided.
 2. Executive Grant Proposal Summary:
-   - Project Title & Legal Entity
-   - Statement of Need (grounded in community realities)
+   - Project Title & Organization (${orgName})
+   - Statement of Need (grounded strictly in provided facts, with [Add verified statistic] placeholders where data is missing)
    - Program Methodology & Direct Service Delivery
-   - Measurable Outputs & Outcomes
-   - Long-Term Financial Sustainability.`,
+   - Measurable Outputs & Outcomes (only provided figures; otherwise [Add impact figure])
+   - Long-Term Financial Sustainability.`;
+    })(),
 
     'pitch-launch': `Deliver an Investor Pitch Deck Narrative & Launch Script:
 1. 10-Slide Pitch Flow:
@@ -5143,38 +5466,138 @@ Include sender notes and preview text for each email.`,
    - Slide 10: The Ask & Capital Allocation.
 2. Product Hunt / Launch Day Announcement Copy.`,
 
-    'keywords-content': `Deliver an SEO Keyword Bank & Content Strategy:
+    'keywords-content': `Deliver an SEO Keyword Bank & Content Strategy for US search markets only (never suggest international or global targeting):
+- Build every keyword group and article idea around BOTH the main topic people search for ("${sanitizedUserInputs.mainSearchTopic || ''}") AND the organization's service or product category ("${sanitizedUserInputs.serviceCategory || ''}").
+- Geographic Scope: ${sanitizedUserInputs.geographicFocus || 'Nationwide (US)'} (US audiences only).
 1. 20 High-Intent Keywords grouped by intent:
    - 5 Informational Keywords (Educational / How-To)
-   - 5 Commercial Investigation Keywords (Comparison / Best Tools)
-   - 5 Transactional Keywords (High Intent / Sign Up / Donate / Hire)
-   - 5 Navigational & Branded Keywords.
+   - 5 Commercial Investigation Keywords (Comparison / Best Options)
+   - 5 Transactional Keywords (High Intent / ${isNonprofit ? 'Donate / Volunteer / Sign Up' : 'Buy / Book a Call / Request a Quote'})
+   - 5 Navigational & Branded Keywords (using "${orgName}").
 2. 10 Evergreen Blog / Newsletter Titles with a 1-sentence outline angle for each.`,
   };
 
   const guide = toolPromptGuides[toolId] || 'Please produce a thorough, high-impact marketing deliverable formatted in clean markdown.';
 
-  const userPrompt = `
+  const formattedUserInputLines: string[] = [];
+  for (const [k, v] of Object.entries(sanitizedUserInputs)) {
+    if (toolId === 'brand-foundations' && k === 'primaryCompetitorOrAlternative' && parsedCompetitors.length > 0) {
+      formattedUserInputLines.push(
+        `- Competitors / Alternatives (treat each as a separate competitor):\n${parsedCompetitors.map((c) => `  - ${c}`).join('\n')}`
+      );
+      continue;
+    }
+    if (toolId === 'email-writer' && k === 'ctaUrl') {
+      continue;
+    }
+    if (toolId === 'email-writer' && k === 'senderName') {
+      continue;
+    }
+    if (toolId === 'keywords-content' && k === 'mainSearchTopic') {
+      formattedUserInputLines.push(`- Main topic people search for: ${v}`);
+      continue;
+    }
+    if (toolId === 'keywords-content' && k === 'serviceCategory') {
+      formattedUserInputLines.push(`- Your service or product category: ${v}`);
+      continue;
+    }
+    if (toolId === 'website-copy' && k === 'offerings') {
+      continue;
+    }
+    if (!String(v ?? '').trim()) {
+      continue;
+    }
+    formattedUserInputLines.push(`- ${k}: ${v}`);
+  }
+  if (toolId === 'website-copy' && parsedWebsiteOfferings.length > 0) {
+    formattedUserInputLines.push(
+      `- Offerings (up to 8):\n${parsedWebsiteOfferings
+        .map((o, i) => `  ${i + 1}. ${o.name || '[Offering Name]'}${o.keyPoints ? `: ${o.keyPoints}` : ''}`)
+        .join('\n')}`
+    );
+  }
+  if (toolId === 'email-writer') {
+    formattedUserInputLines.push(`- Call-to-action link (URL): ${effectiveEmailCtaUrl || '(none provided)'}`);
+    formattedUserInputLines.push(`- Sender name: ${effectiveEmailSenderName}`);
+  }
+
+  const refineBlock = refineDirection
+    ? `\nREFINEMENT DIRECTION FROM USER (apply these adjustments closely):\n${refineDirection}\n`
+    : '';
+
+  const buildBaseUserPrompt = (customSpec: string): string => `
 DELIVERABLE REQUEST: "${safeToolName}" for ${orgName}${orgType ? ` (${orgType})` : ''}.
 
 ORGANIZATION DETAILS:
-- Organization Name: ${orgName}${orgType ? `\n- Organization Type: ${orgType}` : ''}
-- Signed-in User / Sender Name on File: ${resolvedUserName}
+- Organization Name: ${orgName}${orgType ? `\n- Organization Type: ${orgType}` : ''}${brandWebsite ? `\n- Website: ${brandWebsite}` : ''}
+- Signed-in User / Sender Name on File: ${effectiveEmailSenderName}
 - Core Mission / What we do: ${whatTheyDo}
-- Target Audience / Ideal Customer: ${audience}
+- Target Audience (${audienceTerm}): ${audience}
 - Top 6-Month Goals: ${Array.isArray(goals) ? goals.join('; ') : goals}
 - Desired Brand Voice: ${brandTone}
 - Monthly Marketing Budget: ${budget}
+- Audience Word to Use: ${audienceTerm}
 
 TOOL-SPECIFIC PARAMETERS PROVIDED BY USER:
-${Object.entries(sanitizedUserInputs)
-  .map(([k, v]) => `- ${k}: ${v}`)
-  .join('\n')}
-
+${formattedUserInputLines.join('\n')}
+${refineBlock}
 DELIVERABLE SPECIFICATIONS:
-${guide}
+${customSpec}
 
 Write the complete deliverable now in full, ready to be reviewed by the marketing team.`;
+
+  const getWeekDatesLabel = (weekIndex: number): { label: string; dates: string[] } => {
+    const start = new Date();
+    start.setUTCHours(12, 0, 0, 0);
+    const day = start.getUTCDay();
+    // Start next Monday
+    const daysUntilNextMonday = day === 0 ? 1 : 8 - day;
+    start.setUTCDate(start.getUTCDate() + daysUntilNextMonday + weekIndex * 7);
+    const fmt = new Intl.DateTimeFormat('en-US', {
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      timeZone: 'UTC',
+    });
+    const dates: string[] = [];
+    for (let d = 0; d < 7; d++) {
+      const dt = new Date(start);
+      dt.setUTCDate(start.getUTCDate() + d);
+      dates.push(fmt.format(dt));
+    }
+    return {
+      label: `${dates[0].replace(/,\s*\d{4}$/, '')} – ${dates[6]}`,
+      dates,
+    };
+  };
+
+  const buildSocialWeekPrompt = (weekIndex: number): string => {
+    const weekNumber = weekIndex + 1;
+    const { label, dates } = getWeekDatesLabel(weekIndex);
+    const unselected = ALLOWED_SOCIAL_PLATFORMS.filter((p) => !selectedSocialPlatforms.includes(p));
+    const weekThemes = [
+      'Week 1: Story & Problem Awareness (introduce the topic, core pain point, and why it matters)',
+      'Week 2: Practical Value & Education (actionable tips, breakdown, or behind-the-scenes process)',
+      'Week 3: Proof & Community Perspective (verified facts only, [Add verified example] where missing, Q&A/myth-busting)',
+      'Week 4: Direct Invitation & Recap (clear call-to-action, summary takeaway, and next step)',
+    ];
+    return buildBaseUserPrompt(`Generate ONLY **Week ${weekNumber} of 4** (${label}) for a 4-week social media content calendar for ${orgName}.
+- Theme for this week: ${weekThemes[weekIndex]}.
+- Available dates for Week ${weekNumber}: ${dates.join(', ')}.
+- Selected platforms ONLY: ${selectedSocialPlatforms.join(', ')}.
+${unselected.length > 0 ? `- DO NOT write any posts for unselected platforms: ${unselected.join(', ')}.` : ''}
+- Produce 1 to 2 distinct, ready-to-publish posts per selected platform for Week ${weekNumber}.
+- For EVERY post, clearly include:
+  - **Suggested Date** (pick a realistic date from Week ${weekNumber} above)
+  - **Platform** (exactly one of: ${selectedSocialPlatforms.join(', ')})
+  - **Post Copy** (complete, tailored to that platform's format—no generic placeholders except bracketed proof items where unprovided)
+  - **CTA & Suggested Visual/Hashtags** (concise)
+- ${weekNumber === 1 ? `Start with \`# ${orgName} 4-Week Social Media Calendar\` followed immediately by \`## Week 1: ${label}\`. Do NOT write Weeks 2, 3, or 4. Do NOT include Strategist Notes yet.` : `Start directly with \`## Week ${weekNumber}: ${label}\` (do NOT repeat the # document title). Do NOT write any other week.`}
+- ${weekNumber === 4 ? 'After Week 4 posts, end with a short `## Strategist Notes` section explaining how to execute and measure the full 4-week calendar.' : 'Do NOT add closing commentary or Strategist Notes yet.'}`);
+  };
+
+  const userPrompt = buildBaseUserPrompt(guide);
 
   const genAI = new GoogleGenAI({
     apiKey: currentKey,
@@ -5290,107 +5713,119 @@ Write the complete deliverable now in full, ready to be reviewed by the marketin
     overallDeadline: number;
   };
 
-  // 5. Wait for Gemini's first non-whitespace chunk BEFORE returning any streaming headers
-  let activeAttempt: ActiveGeminiAttempt | null = null;
-  let lastPreStreamError: any = null;
+  const startGeminiAttemptWithFallback = async (
+    promptText: string,
+    label: string
+  ): Promise<{ attempt: ActiveGeminiAttempt | null; lastError: any }> => {
+    let localLastError: any = null;
+    for (let idx = 0; idx < MODEL_ATTEMPTS.length; idx++) {
+      const { model: attemptModel, thinkingLevel } = MODEL_ATTEMPTS[idx];
+      const attemptNum = idx + 1;
+      const callStartTime = Date.now();
+      const overallDeadline = callStartTime + CALL_TIMEOUT_MS;
+      const hasNextAttempt = idx + 1 < MODEL_ATTEMPTS.length;
+      const firstChunkTimeoutMs = hasNextAttempt ? FIRST_CHUNK_TIMEOUT_MS : CALL_TIMEOUT_MS;
+      const firstChunkDeadline = callStartTime + firstChunkTimeoutMs;
+      const firstChunkTimeoutName: 'FirstChunkTimeoutError' | 'TimeoutError' = hasNextAttempt
+        ? 'FirstChunkTimeoutError'
+        : 'TimeoutError';
 
-  for (let idx = 0; idx < MODEL_ATTEMPTS.length; idx++) {
-    const { model: attemptModel, thinkingLevel } = MODEL_ATTEMPTS[idx];
-    const attemptNum = idx + 1;
-    const callStartTime = Date.now();
-    const overallDeadline = callStartTime + CALL_TIMEOUT_MS;
-    const hasNextAttempt = idx + 1 < MODEL_ATTEMPTS.length;
-    const firstChunkTimeoutMs = hasNextAttempt ? FIRST_CHUNK_TIMEOUT_MS : CALL_TIMEOUT_MS;
-    const firstChunkDeadline = callStartTime + firstChunkTimeoutMs;
-    const firstChunkTimeoutName: 'FirstChunkTimeoutError' | 'TimeoutError' = hasNextAttempt
-      ? 'FirstChunkTimeoutError'
-      : 'TimeoutError';
-
-    console.log(
-      `[Gemini Call] Starting call to ${attemptModel} (attempt ${attemptNum}/${MODEL_ATTEMPTS.length}, thinkingLevel: ${thinkingLevel}, timeout: ${CALL_TIMEOUT_MS}ms)...`
-    );
-
-    let iterator: AsyncIterator<any> | null = null;
-    try {
-      const responseStream = await raceWithDeadline(
-        genAI.models.generateContentStream({
-          model: attemptModel,
-          contents: userPrompt,
-          config: {
-            systemInstruction,
-            thinkingConfig: {
-              thinkingLevel,
-            },
-          },
-        }),
-        firstChunkDeadline,
-        firstChunkTimeoutName,
-        hasNextAttempt
-          ? 'Primary model first-chunk timeout; trying fallback model'
-          : 'Generation took too long, please try again'
+      console.log(
+        `[Gemini Call] (${label}) Starting call to ${attemptModel} (attempt ${attemptNum}/${MODEL_ATTEMPTS.length}, thinkingLevel: ${thinkingLevel}, timeout: ${CALL_TIMEOUT_MS}ms)...`
       );
 
-      iterator = responseStream[Symbol.asyncIterator]();
-      let preStreamText = '';
-      let endedWithoutText = false;
-
-      while (true) {
-        const next = await raceWithDeadline(
-          iterator.next(),
+      let iterator: AsyncIterator<any> | null = null;
+      try {
+        const responseStream = await raceWithDeadline(
+          genAI.models.generateContentStream({
+            model: attemptModel,
+            contents: promptText,
+            config: {
+              systemInstruction,
+              thinkingConfig: {
+                thinkingLevel,
+              },
+            },
+          }),
           firstChunkDeadline,
           firstChunkTimeoutName,
           hasNextAttempt
             ? 'Primary model first-chunk timeout; trying fallback model'
             : 'Generation took too long, please try again'
         );
-        if (next.done) {
-          endedWithoutText = true;
-          break;
-        }
-        const chunkText = next.value?.text;
-        if (chunkText) {
-          preStreamText += chunkText;
-          if (preStreamText.trim().length > 0) {
+
+        iterator = responseStream[Symbol.asyncIterator]();
+        let preStreamText = '';
+        let endedWithoutText = false;
+
+        while (true) {
+          const next = await raceWithDeadline(
+            iterator.next(),
+            firstChunkDeadline,
+            firstChunkTimeoutName,
+            hasNextAttempt
+              ? 'Primary model first-chunk timeout; trying fallback model'
+              : 'Generation took too long, please try again'
+          );
+          if (next.done) {
+            endedWithoutText = true;
             break;
           }
+          const chunkText = next.value?.text;
+          if (chunkText) {
+            preStreamText += chunkText;
+            if (preStreamText.trim().length > 0) {
+              break;
+            }
+          }
         }
-      }
 
-      if (endedWithoutText || !preStreamText.trim()) {
-        await iterator.return?.().catch(() => {});
-        iterator = null;
-        throw new Error('Gemini returned empty output before first chunk');
-      }
-
-      activeAttempt = {
-        model: attemptModel,
-        firstText: preStreamText,
-        iterator,
-        callStartTime,
-        overallDeadline,
-      };
-      break;
-    } catch (err: any) {
-      if (iterator) {
-        await iterator.return?.().catch(() => {});
-      }
-      const callDuration = Date.now() - callStartTime;
-      console.warn(
-        `[Gemini Call] Attempt ${attemptNum} (${attemptModel}) failed before first chunk after ${callDuration}ms:`,
-        err?.message || err
-      );
-      lastPreStreamError = err;
-
-      if (hasNextAttempt && isRetryablePreStreamError(err)) {
-        console.log(`[Gemini Call] Switching to fallback model (${MODEL_ATTEMPTS[idx + 1].model})...`);
-        if (!isServerlessEnv) {
-          await new Promise((r) => setTimeout(r, 250));
+        if (endedWithoutText || !preStreamText.trim()) {
+          await iterator.return?.().catch(() => {});
+          iterator = null;
+          throw new Error('Gemini returned empty output before first chunk');
         }
-        continue;
+
+        return {
+          attempt: {
+            model: attemptModel,
+            firstText: preStreamText,
+            iterator,
+            callStartTime,
+            overallDeadline,
+          },
+          lastError: null,
+        };
+      } catch (err: any) {
+        if (iterator) {
+          await iterator.return?.().catch(() => {});
+        }
+        const callDuration = Date.now() - callStartTime;
+        console.warn(
+          `[Gemini Call] (${label}) Attempt ${attemptNum} (${attemptModel}) failed before first chunk after ${callDuration}ms:`,
+          err?.message || err
+        );
+        localLastError = err;
+
+        if (hasNextAttempt && isRetryablePreStreamError(err)) {
+          console.log(`[Gemini Call] (${label}) Switching to fallback model (${MODEL_ATTEMPTS[idx + 1].model})...`);
+          if (!isServerlessEnv) {
+            await new Promise((r) => setTimeout(r, 250));
+          }
+          continue;
+        }
+        break;
       }
-      break;
     }
-  }
+    return { attempt: null, lastError: localLastError };
+  };
+
+  // 5. Wait for Gemini's first non-whitespace chunk (or Week 1's first chunk for Full month social) BEFORE returning streaming headers
+  const initialPrompt = isFullMonthSocial ? buildSocialWeekPrompt(0) : userPrompt;
+  const { attempt: activeAttempt, lastError: lastPreStreamError } = await startGeminiAttemptWithFallback(
+    initialPrompt,
+    isFullMonthSocial ? 'social-week-1' : toolId
+  );
 
   if (!activeAttempt) {
     const { status, message } = classifyGeminiError(lastPreStreamError);
@@ -5411,7 +5846,7 @@ Write the complete deliverable now in full, ready to be reviewed by the marketin
 
   // 6. First non-whitespace chunk arrived — now open SSE stream and consume remaining chunks
   const encoder = new TextEncoder();
-  const streamAttempt = activeAttempt;
+  let currentIterator: AsyncIterator<any> | null = activeAttempt.iterator;
 
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -5429,26 +5864,59 @@ Write the complete deliverable now in full, ready to be reviewed by the marketin
         // Ignore if closed
       }
 
-      let fullText = streamAttempt.firstText;
-      sendEvent({ chunk: streamAttempt.firstText });
-
-      try {
+      const consumeAttempt = async (attempt: ActiveGeminiAttempt): Promise<string> => {
+        currentIterator = attempt.iterator;
+        let sectionText = attempt.firstText;
+        sendEvent({ chunk: attempt.firstText });
         while (true) {
           const next = await raceWithDeadline(
-            streamAttempt.iterator.next(),
-            streamAttempt.overallDeadline,
+            attempt.iterator.next(),
+            attempt.overallDeadline,
             'TimeoutError',
             'Generation took too long, please try again'
           );
           if (next.done) break;
           const textChunk = next.value?.text;
           if (textChunk) {
-            fullText += textChunk;
+            sectionText += textChunk;
             sendEvent({ chunk: textChunk });
           }
         }
+        currentIterator = null;
+        if (!sectionText || !sectionText.trim()) {
+          throw new Error('Gemini returned empty output');
+        }
+        return sectionText;
+      };
 
-        const callDuration = Date.now() - streamAttempt.callStartTime;
+      let fullText = '';
+      let modelUsedFinal = activeAttempt.model;
+      let failedStage = isFullMonthSocial ? 'week_1' : 'mid_stream';
+
+      try {
+        fullText = await consumeAttempt(activeAttempt);
+
+        if (isFullMonthSocial) {
+          for (let weekIdx = 1; weekIdx < 4; weekIdx++) {
+            failedStage = `week_${weekIdx + 1}`;
+            const divider = '\n\n---\n\n';
+            fullText += divider;
+            sendEvent({ chunk: divider });
+
+            const weekPrompt = buildSocialWeekPrompt(weekIdx);
+            const { attempt: weekAttempt, lastError: weekErr } = await startGeminiAttemptWithFallback(
+              weekPrompt,
+              `social-week-${weekIdx + 1}`
+            );
+            if (!weekAttempt) {
+              throw weekErr || new Error(`Week ${weekIdx + 1} generation failed`);
+            }
+            modelUsedFinal = weekAttempt.model;
+            const weekText = await consumeAttempt(weekAttempt);
+            fullText += weekText;
+          }
+        }
+
         const totalRequestTime = Date.now() - requestStartTime;
 
         if (!fullText || !fullText.trim()) {
@@ -5456,7 +5924,7 @@ Write the complete deliverable now in full, ready to be reviewed by the marketin
         }
 
         console.log(
-          `[Gemini Call] (${streamAttempt.model}) finished in ${callDuration}ms (${(callDuration / 1000).toFixed(2)}s) with ${fullText.length} characters`
+          `[Gemini Call] (${modelUsedFinal}) finished in ${totalRequestTime}ms (${(totalRequestTime / 1000).toFixed(2)}s) with ${fullText.length} characters`
         );
         console.log(
           `[Gemini Request] Total request time for "${safeToolName}": ${totalRequestTime}ms (${(totalRequestTime / 1000).toFixed(2)}s)`
@@ -5477,7 +5945,7 @@ Write the complete deliverable now in full, ready to be reviewed by the marketin
             toolName: safeToolName,
             inputs: sanitizedUserInputs,
             output: fullText,
-            model: streamAttempt.model,
+            model: modelUsedFinal,
             durationMs: totalRequestTime,
             createdAt: historyCreatedAt,
           })
@@ -5511,7 +5979,7 @@ Write the complete deliverable now in full, ready to be reviewed by the marketin
 
         const auditTask = logServerAudit(
           'TOOL_GENERATION',
-          `Generated output with ${safeToolName}`,
+          `Generated output with ${safeToolName}${isFullMonthSocial ? ' (Full month, 4 credits)' : ''}`,
           { uid: userId, email: verifiedUser?.email, name: resolvedUserName },
           userId
         );
@@ -5520,22 +5988,28 @@ Write the complete deliverable now in full, ready to be reviewed by the marketin
 
         sendEvent({
           done: true,
-          modelUsed: streamAttempt.model,
+          modelUsed: modelUsedFinal,
           text: fullText,
           historyId,
+          ...(toolId === 'social-generator' ? { preferredSocialPlatforms: selectedSocialPlatforms } : {}),
           ...attachUsageFields(currentUsage),
         });
       } catch (midErr: any) {
-        await streamAttempt.iterator.return?.().catch(() => {});
+        if (currentIterator) {
+          await currentIterator.return?.().catch(() => {});
+          currentIterator = null;
+        }
         const totalRequestTime = Date.now() - requestStartTime;
         console.error(
-          `[Gemini Mid-Stream Error] Generation failed mid-stream for "${safeToolName}" after ${totalRequestTime}ms:`,
+          `[Gemini Mid-Stream Error] Generation failed at ${failedStage} for "${safeToolName}" after ${totalRequestTime}ms:`,
           midErr?.stack || midErr?.message || midErr
         );
         const { message: midStreamErrorMessage } = classifyGeminiError(midErr);
-        const refundedUsage = await refundGenerationReservation('mid_stream_failure');
+        const refundedUsage = await refundGenerationReservation(`failure_${failedStage}`);
         sendEvent({
-          error: midStreamErrorMessage,
+          error: isFullMonthSocial
+            ? `Generation failed while creating ${failedStage.replace('_', ' ')}. All 4 credits were refunded. Please try again.`
+            : midStreamErrorMessage,
           refunded: true,
           ...attachUsageFields(refundedUsage),
         });
@@ -5546,11 +6020,589 @@ Write the complete deliverable now in full, ready to be reviewed by the marketin
       }
     },
     cancel() {
-      streamAttempt.iterator.return?.().catch(() => {});
+      currentIterator?.return?.().catch(() => {});
     },
   });
 
   return { stream };
+}
+
+// =========================================================================
+// BRAND GUIDELINES & TALKING POINTS (Owner-only, no generation credit used)
+// =========================================================================
+const MAX_BRAND_DOC_BYTES = 10 * 1024 * 1024; // 10 MB per file
+const MAX_BRAND_RULES_WORDS = 1500;
+const MAX_BRAND_SOURCE_CHARS = 120000;
+const MAX_COMBINED_BRAND_CHARS = 200000;
+
+export interface BrandUploadedFile {
+  fileName: string;
+  mimeType: string;
+  buffer: Buffer;
+}
+
+export interface BrandRulesUploadPayload {
+  organizationId?: string;
+  guidelinesFile?: BrandUploadedFile | null;
+  talkingPointsFile?: BrandUploadedFile | null;
+  guidelinesText?: string;
+  talkingPointsText?: string;
+  replaceExisting?: boolean;
+}
+
+function countWords(text: string): number {
+  const trimmed = text.trim();
+  if (!trimmed) return 0;
+  return trimmed.split(/\s+/).length;
+}
+
+function trimToMaxWords(text: string, maxWords: number): string {
+  const trimmed = text.trim();
+  if (!trimmed) return '';
+  const words = trimmed.split(/\s+/);
+  if (words.length <= maxWords) return trimmed;
+  // Preserve line breaks when truncating cleanly
+  let seen = 0;
+  let cutIndex = trimmed.length;
+  const matcher = /\S+/g;
+  let match: RegExpExecArray | null;
+  while ((match = matcher.exec(trimmed)) !== null) {
+    seen += 1;
+    if (seen === maxWords) {
+      cutIndex = match.index + match[0].length;
+      break;
+    }
+  }
+  return trimmed.slice(0, cutIndex).trim();
+}
+
+function sanitizeDisplayFileName(rawName: string): string {
+  const base = path.basename(rawName || 'document').replace(/[\u0000-\u001F\u007F]/g, '').trim();
+  return (base || 'document').slice(0, 120);
+}
+
+function validateBrandDocumentFile(file: BrandUploadedFile): 'pdf' | 'docx' {
+  const safeName = sanitizeDisplayFileName(file.fileName);
+  if (!file.buffer || file.buffer.length === 0) {
+    throw new HttpError(400, `The uploaded file "${safeName}" is empty.`);
+  }
+  if (file.buffer.length > MAX_BRAND_DOC_BYTES) {
+    throw new HttpError(413, `File "${safeName}" exceeds the 10 MB maximum file size.`);
+  }
+
+  const ext = path.extname(safeName).toLowerCase();
+  const mime = (file.mimeType || '').toLowerCase().split(';')[0].trim();
+
+  const isPdfExt = ext === '.pdf';
+  const isDocxExt = ext === '.docx';
+  if (!isPdfExt && !isDocxExt) {
+    throw new HttpError(
+      400,
+      `Unsupported file type for "${safeName}". Only PDF (.pdf) and Word (.docx) files up to 10 MB are accepted.`
+    );
+  }
+
+  const isAllowedPdfMime = !mime || mime === 'application/pdf' || mime === 'application/octet-stream';
+  const isAllowedDocxMime =
+    !mime ||
+    mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
+    mime === 'application/octet-stream' ||
+    mime === 'application/zip';
+
+  if (isPdfExt) {
+    if (!isAllowedPdfMime) {
+      throw new HttpError(400, `File "${safeName}" does not appear to be a valid PDF file.`);
+    }
+    const header = file.buffer.subarray(0, 5).toString('ascii');
+    if (header !== '%PDF-') {
+      throw new HttpError(
+        400,
+        `File "${safeName}" does not have a valid PDF signature. Please upload a real PDF (.pdf) file.`
+      );
+    }
+    return 'pdf';
+  }
+
+  if (!isAllowedDocxMime) {
+    throw new HttpError(400, `File "${safeName}" does not appear to be a valid Word (.docx) file.`);
+  }
+  const hasZipHeader =
+    file.buffer.length >= 4 &&
+    file.buffer[0] === 0x50 &&
+    file.buffer[1] === 0x4b &&
+    ((file.buffer[2] === 0x03 && file.buffer[3] === 0x04) ||
+      (file.buffer[2] === 0x05 && file.buffer[3] === 0x06) ||
+      (file.buffer[2] === 0x07 && file.buffer[3] === 0x08));
+  if (!hasZipHeader) {
+    throw new HttpError(
+      400,
+      `File "${safeName}" does not appear to be a valid Word (.docx) file. Legacy .doc files are not supported.`
+    );
+  }
+  return 'docx';
+}
+
+async function extractTextFromBrandFile(file: BrandUploadedFile): Promise<string> {
+  const safeName = sanitizeDisplayFileName(file.fileName);
+  const kind = validateBrandDocumentFile(file);
+
+  try {
+    let extracted = '';
+    if (kind === 'pdf') {
+      const result = await extractPdfText(new Uint8Array(file.buffer), { mergePages: true });
+      extracted = Array.isArray(result.text) ? result.text.join('\n\n') : String(result.text || '');
+    } else {
+      const result = await mammoth.extractRawText({ buffer: file.buffer });
+      extracted = String(result.value || '');
+    }
+    const cleaned = extracted.replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+    if (!cleaned) {
+      throw new HttpError(
+        400,
+        `We could not extract readable text from "${safeName}". Please upload a text-based PDF or Word (.docx) file, or paste the text instead.`
+      );
+    }
+    return cleaned.slice(0, MAX_BRAND_SOURCE_CHARS);
+  } catch (err: any) {
+    if (err instanceof HttpError) throw err;
+    console.error(`[Brand Rules Extract Error] (${kind}, ${safeName}):`, err?.message || err);
+    throw new HttpError(
+      400,
+      `We could not read "${safeName}". Make sure it is a valid, unencrypted ${kind === 'pdf' ? 'PDF' : 'Word (.docx)'} file, or paste the text instead.`
+    );
+  }
+}
+
+async function authorizeBrandRulesOwner(
+  authHeader: string | null | undefined,
+  requestedOrgId?: string
+): Promise<{
+  uid: string;
+  userName: string;
+  userEmail?: string;
+  orgId: string;
+  orgData: any;
+}> {
+  const verifiedUser = await verifyFirebaseTokenFromHeader(authHeader);
+  const uid = verifiedUser.uid;
+  const userSnap = await adminDb.collection('users').doc(uid).get();
+  if (!userSnap.exists) {
+    throw new HttpError(403, 'Account not found. Please sign in through the application.');
+  }
+  const userData: any = userSnap.data()!;
+  if (userData.status === 'suspended') {
+    throw new HttpError(403, 'Your account is currently suspended. Please contact support.');
+  }
+
+  const candidateOrgId =
+    requestedOrgId && isValidFirestoreId(requestedOrgId)
+      ? requestedOrgId
+      : isValidFirestoreId(userData.organizationId)
+      ? userData.organizationId
+      : `org_${uid}`;
+
+  const orgSnap = await adminDb.collection('organizations').doc(candidateOrgId).get();
+  if (!orgSnap.exists) {
+    throw new HttpError(404, 'Organization workspace not found.');
+  }
+  const orgData: any = orgSnap.data()!;
+  if (orgData.ownerId !== uid) {
+    throw new HttpError(
+      403,
+      'Only the team owner can upload, edit, or remove brand guidelines and talking points.'
+    );
+  }
+
+  return {
+    uid,
+    userName: truncateString(
+      userData.name || verifiedUser.name || userData.email?.split('@')[0] || 'Owner',
+      150
+    ),
+    userEmail: verifiedUser.email || userData.email,
+    orgId: candidateOrgId,
+    orgData,
+  };
+}
+
+export async function handleSummarizeBrandRules(
+  authHeader: string | null | undefined,
+  payload: BrandRulesUploadPayload
+): Promise<{ status: number; data: any }> {
+  try {
+    const authCtx = await authorizeBrandRulesOwner(authHeader, payload?.organizationId);
+
+    const hasGuidelinesInput = Boolean(
+      payload?.guidelinesFile || (typeof payload?.guidelinesText === 'string' && payload.guidelinesText.trim())
+    );
+    const hasTalkingPointsInput = Boolean(
+      payload?.talkingPointsFile ||
+        (typeof payload?.talkingPointsText === 'string' && payload.talkingPointsText.trim())
+    );
+
+    if (!hasGuidelinesInput && !hasTalkingPointsInput) {
+      return {
+        status: 400,
+        data: {
+          error: 'Please upload a PDF or Word (.docx) file, or paste text for Brand guidelines or Talking points.',
+        },
+      };
+    }
+
+    const nowIso = new Date().toISOString();
+    const sections: string[] = [];
+    const nextMeta: Record<string, any> = {
+      ...(payload.replaceExisting ? {} : authCtx.orgData?.brandRulesMeta || {}),
+    };
+
+    if (payload.guidelinesFile) {
+      const safeName = sanitizeDisplayFileName(payload.guidelinesFile.fileName);
+      const text = await extractTextFromBrandFile(payload.guidelinesFile);
+      sections.push(`=== BRAND GUIDELINES (from file: ${safeName}) ===\n${text}`);
+      nextMeta.guidelines = { type: 'file', label: safeName, updatedAt: nowIso };
+    } else if (typeof payload.guidelinesText === 'string' && payload.guidelinesText.trim()) {
+      const text = payload.guidelinesText.trim().slice(0, MAX_BRAND_SOURCE_CHARS);
+      sections.push(`=== BRAND GUIDELINES (pasted text) ===\n${text}`);
+      nextMeta.guidelines = { type: 'text', label: 'Pasted text', updatedAt: nowIso };
+    }
+
+    if (payload.talkingPointsFile) {
+      const safeName = sanitizeDisplayFileName(payload.talkingPointsFile.fileName);
+      const text = await extractTextFromBrandFile(payload.talkingPointsFile);
+      sections.push(`=== TALKING POINTS (from file: ${safeName}) ===\n${text}`);
+      nextMeta.talkingPoints = { type: 'file', label: safeName, updatedAt: nowIso };
+    } else if (typeof payload.talkingPointsText === 'string' && payload.talkingPointsText.trim()) {
+      const text = payload.talkingPointsText.trim().slice(0, MAX_BRAND_SOURCE_CHARS);
+      sections.push(`=== TALKING POINTS (pasted text) ===\n${text}`);
+      nextMeta.talkingPoints = { type: 'text', label: 'Pasted text', updatedAt: nowIso };
+    }
+
+    const existingSummary =
+      !payload.replaceExisting && typeof authCtx.orgData?.brandRulesSummary === 'string'
+        ? authCtx.orgData.brandRulesSummary.trim()
+        : '';
+
+    const combinedSource = sections.join('\n\n').slice(0, MAX_COMBINED_BRAND_CHARS);
+    const currentKey = process.env.GEMINI_API_KEY || apiKey;
+    if (!currentKey) {
+      console.error('[Brand Rules] GEMINI_API_KEY is not configured on the server.');
+      return {
+        status: 502,
+        data: { error: 'Summarization service is temporarily unavailable. Please try again later.' },
+      };
+    }
+
+    const genAI = new GoogleGenAI({
+      apiKey: currentKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+
+    const orgName = truncateString(authCtx.orgData?.name || 'the organization', 200);
+    const systemInstruction = `You are a Brand Strategist summarizing brand guidelines and talking points into a concise, actionable "Brand Rules" reference for marketing writers working on "${orgName}".
+RULES:
+- Output MUST be NO MORE THAN 1,500 words total (aim for crisp, scannable bullets).
+- Use ONLY facts, rules, terms, messages, and phrasing explicitly present in the provided source text (and existing summary if updating). NEVER invent claims, statistics, slogans, or rules.
+- Organize the summary into these exact Markdown headings:
+  ## Voice & Tone
+  ## Approved Terms & Preferred Language
+  ## Terms & Claims to Avoid
+  ## Key Messages
+  ## Required Phrasing & Disclaimers
+- If a section has no specific guidance in the source text, write "- None specified."
+- Start directly with "## Voice & Tone" with no introductory or closing commentary.`;
+
+    const promptInput = existingSummary
+      ? `Update and merge the existing Brand Rules summary below with the newly uploaded material. Keep all still-relevant rules from the existing summary, update any rules replaced by the new material, and keep the entire merged summary under 1,500 words.\n\nEXISTING BRAND RULES SUMMARY:\n${existingSummary}\n\nNEW SOURCE MATERIAL:\n${combinedSource}`
+      : `Summarize the following source material into a clear, actionable Brand Rules reference under 1,500 words.\n\nSOURCE MATERIAL:\n${combinedSource}`;
+
+    const interaction = await genAI.interactions.create({
+      model: 'gemini-helium',
+      input: promptInput,
+      system_instruction: systemInstruction,
+      generation_config: { thinking_level: 'low' },
+      store: false,
+    });
+
+    const rawSummary = (interaction.output_text || '').trim();
+    if (!rawSummary) {
+      return {
+        status: 502,
+        data: { error: 'Unable to generate a Brand Rules summary from the provided content. Please try again.' },
+      };
+    }
+
+    const brandRulesSummary = trimToMaxWords(rawSummary, MAX_BRAND_RULES_WORDS);
+    const wordCount = countWords(brandRulesSummary);
+    const brandRulesMeta = {
+      ...(nextMeta.guidelines ? { guidelines: nextMeta.guidelines } : {}),
+      ...(nextMeta.talkingPoints ? { talkingPoints: nextMeta.talkingPoints } : {}),
+      wordCount,
+      updatedAt: nowIso,
+      updatedBy: authCtx.uid,
+      updatedByName: authCtx.userName,
+    };
+
+    const orgRef = adminDb.collection('organizations').doc(authCtx.orgId);
+    await orgRef.update({
+      brandRulesSummary,
+      brandRulesMeta,
+      updatedAt: nowIso,
+    });
+
+    await logServerAudit(
+      'BRAND_RULES_UPDATED',
+      `Updated Brand Rules summary for ${orgName} (${wordCount} words)`,
+      { uid: authCtx.uid, email: authCtx.userEmail, name: authCtx.userName },
+      authCtx.orgId
+    );
+
+    const updatedOrg = normalizeOrganizationRecord(authCtx.orgId, {
+      ...authCtx.orgData,
+      brandRulesSummary,
+      brandRulesMeta,
+      updatedAt: nowIso,
+    });
+
+    return {
+      status: 200,
+      data: {
+        organization: updatedOrg,
+        brandRulesSummary,
+        brandRulesMeta,
+      },
+    };
+  } catch (err: any) {
+    if (err instanceof HttpError) {
+      return { status: err.status, data: { error: err.message } };
+    }
+    if (err?.status === 401 || err?.code === 'auth/id-token-expired') {
+      return { status: 401, data: { error: 'Unauthorized: Please sign in again.' } };
+    }
+    console.error('[Brand Rules Summarize Error]:', err?.stack || err?.message || err);
+    return {
+      status: 500,
+      data: { error: 'Unable to summarize brand guidelines right now. Please try again.' },
+    };
+  }
+}
+
+export async function handleSaveBrandRules(
+  authHeader: string | null | undefined,
+  body: any
+): Promise<{ status: number; data: any }> {
+  try {
+    const requestedOrgId = typeof body?.organizationId === 'string' ? body.organizationId.trim() : undefined;
+    const authCtx = await authorizeBrandRulesOwner(authHeader, requestedOrgId);
+
+    const summary = typeof body?.summary === 'string' ? body.summary.trim() : '';
+    if (!summary) {
+      return {
+        status: 400,
+        data: { error: 'Brand Rules summary cannot be empty. Use Remove to delete it.' },
+      };
+    }
+
+    const wordCount = countWords(summary);
+    if (wordCount > MAX_BRAND_RULES_WORDS) {
+      return {
+        status: 400,
+        data: {
+          error: `Brand Rules summary must be ${MAX_BRAND_RULES_WORDS.toLocaleString()} words or fewer (currently ${wordCount.toLocaleString()} words).`,
+        },
+      };
+    }
+
+    const nowIso = new Date().toISOString();
+    const existingMeta = authCtx.orgData?.brandRulesMeta && typeof authCtx.orgData.brandRulesMeta === 'object'
+      ? authCtx.orgData.brandRulesMeta
+      : {};
+    const brandRulesMeta = {
+      ...(existingMeta.guidelines ? { guidelines: existingMeta.guidelines } : {}),
+      ...(existingMeta.talkingPoints ? { talkingPoints: existingMeta.talkingPoints } : {}),
+      wordCount,
+      updatedAt: nowIso,
+      updatedBy: authCtx.uid,
+      updatedByName: authCtx.userName,
+    };
+
+    await adminDb.collection('organizations').doc(authCtx.orgId).update({
+      brandRulesSummary: summary,
+      brandRulesMeta,
+      updatedAt: nowIso,
+    });
+
+    await logServerAudit(
+      'BRAND_RULES_UPDATED',
+      `Edited Brand Rules summary for ${authCtx.orgData?.name || authCtx.orgId} (${wordCount} words)`,
+      { uid: authCtx.uid, email: authCtx.userEmail, name: authCtx.userName },
+      authCtx.orgId
+    );
+
+    const updatedOrg = normalizeOrganizationRecord(authCtx.orgId, {
+      ...authCtx.orgData,
+      brandRulesSummary: summary,
+      brandRulesMeta,
+      updatedAt: nowIso,
+    });
+
+    return {
+      status: 200,
+      data: {
+        organization: updatedOrg,
+        brandRulesSummary: summary,
+        brandRulesMeta,
+      },
+    };
+  } catch (err: any) {
+    if (err instanceof HttpError) {
+      return { status: err.status, data: { error: err.message } };
+    }
+    console.error('[Brand Rules Save Error]:', err?.stack || err?.message || err);
+    return { status: 500, data: { error: 'Unable to save Brand Rules. Please try again.' } };
+  }
+}
+
+export async function handleRemoveBrandRules(
+  authHeader: string | null | undefined,
+  body: any
+): Promise<{ status: number; data: any }> {
+  try {
+    const requestedOrgId = typeof body?.organizationId === 'string' ? body.organizationId.trim() : undefined;
+    const authCtx = await authorizeBrandRulesOwner(authHeader, requestedOrgId);
+
+    const nowIso = new Date().toISOString();
+    await adminDb.collection('organizations').doc(authCtx.orgId).update({
+      brandRulesSummary: FieldValue.delete(),
+      brandRulesMeta: FieldValue.delete(),
+      updatedAt: nowIso,
+    });
+
+    await logServerAudit(
+      'BRAND_RULES_REMOVED',
+      `Removed Brand Rules from ${authCtx.orgData?.name || authCtx.orgId}`,
+      { uid: authCtx.uid, email: authCtx.userEmail, name: authCtx.userName },
+      authCtx.orgId
+    );
+
+    const cleanOrgData = { ...authCtx.orgData, updatedAt: nowIso };
+    delete cleanOrgData.brandRulesSummary;
+    delete cleanOrgData.brandRulesMeta;
+    const updatedOrg = normalizeOrganizationRecord(authCtx.orgId, cleanOrgData);
+
+    return {
+      status: 200,
+      data: { organization: updatedOrg },
+    };
+  } catch (err: any) {
+    if (err instanceof HttpError) {
+      return { status: err.status, data: { error: err.message } };
+    }
+    console.error('[Brand Rules Remove Error]:', err?.stack || err?.message || err);
+    return { status: 500, data: { error: 'Unable to remove Brand Rules. Please try again.' } };
+  }
+}
+
+// Helper for Express multipart parsing (enforces 10 MB per file, max 2 files, strictly in memory)
+export function parseBrandRulesMultipartExpress(req: express.Request): Promise<BrandRulesUploadPayload> {
+  return new Promise((resolve, reject) => {
+    const contentType = req.headers['content-type'] || '';
+    if (!contentType.toLowerCase().includes('multipart/form-data')) {
+      return reject(new HttpError(400, 'Expected a multipart/form-data upload request.'));
+    }
+
+    const payload: BrandRulesUploadPayload = {};
+    let rejected = false;
+    let fileCount = 0;
+    const fail = (err: HttpError) => {
+      if (!rejected) {
+        rejected = true;
+        reject(err);
+      }
+    };
+
+    const busboy = Busboy({
+      headers: req.headers,
+      limits: {
+        fileSize: MAX_BRAND_DOC_BYTES,
+        files: 2,
+        fields: 10,
+        fieldSize: 250 * 1024,
+      },
+    });
+
+    busboy.on('field', (name, value) => {
+      if (name === 'organizationId') payload.organizationId = value.trim();
+      else if (name === 'guidelinesText') payload.guidelinesText = value;
+      else if (name === 'talkingPointsText') payload.talkingPointsText = value;
+      else if (name === 'replaceExisting') payload.replaceExisting = value === 'true';
+    });
+
+    busboy.on('filesLimit', () => {
+      fail(new HttpError(400, 'You can upload up to 2 files ("Brand guidelines" and "Talking points").'));
+    });
+
+    busboy.on('file', (fieldName, stream, info) => {
+      fileCount += 1;
+      if (fileCount > 2) {
+        stream.resume();
+        return fail(new HttpError(400, 'You can upload up to 2 files ("Brand guidelines" and "Talking points").'));
+      }
+      if (fieldName !== 'guidelinesFile' && fieldName !== 'talkingPointsFile') {
+        stream.resume();
+        return fail(
+          new HttpError(400, 'Unexpected file field. Upload files as "Brand guidelines" or "Talking points".')
+        );
+      }
+
+      const safeName = sanitizeDisplayFileName(info.filename || 'document');
+      const chunks: Buffer[] = [];
+      let totalSize = 0;
+      let hitLimit = false;
+
+      stream.on('data', (chunk: Buffer) => {
+        if (hitLimit) return;
+        totalSize += chunk.length;
+        if (totalSize > MAX_BRAND_DOC_BYTES) {
+          hitLimit = true;
+          chunks.length = 0;
+          fail(new HttpError(413, `File "${safeName}" exceeds the 10 MB maximum file size.`));
+          return;
+        }
+        chunks.push(chunk);
+      });
+
+      stream.on('limit', () => {
+        hitLimit = true;
+        chunks.length = 0;
+        fail(new HttpError(413, `File "${safeName}" exceeds the 10 MB maximum file size.`));
+      });
+
+      stream.on('end', () => {
+        if (hitLimit || rejected) return;
+        const uploaded: BrandUploadedFile = {
+          fileName: safeName,
+          mimeType: info.mimeType || '',
+          buffer: Buffer.concat(chunks),
+        };
+        if (fieldName === 'guidelinesFile') payload.guidelinesFile = uploaded;
+        else if (fieldName === 'talkingPointsFile') payload.talkingPointsFile = uploaded;
+      });
+    });
+
+    busboy.on('error', (err: any) => {
+      fail(new HttpError(400, err?.message || 'Unable to read uploaded files.'));
+    });
+
+    busboy.on('finish', () => {
+      if (!rejected) resolve(payload);
+    });
+
+    req.pipe(busboy);
+  });
 }
 
 // =========================================================================
@@ -5807,6 +6859,36 @@ if (process.env.SERVERLESS !== 'true') {
       req.params.orgId,
       req.params.memberId
     );
+    res.status(result.status).json(result.data);
+  });
+
+  // Workspace Brand Guidelines & Talking Points (owner-only, no generation credit used)
+  app.post('/api/brand-rules/summarize', async (req, res) => {
+    try {
+      // Verify auth before reading uploaded multipart stream
+      await verifyFirebaseTokenFromHeader(req.headers.authorization);
+      const payload = await parseBrandRulesMultipartExpress(req);
+      const result = await handleSummarizeBrandRules(req.headers.authorization, payload);
+      return res.status(result.status).json(result.data);
+    } catch (err: any) {
+      if (err instanceof HttpError) {
+        return res.status(err.status).json({ error: err.message });
+      }
+      if (err?.status === 401 || err?.code === 'auth/id-token-expired') {
+        return res.status(401).json({ error: 'Unauthorized: Please sign in again.' });
+      }
+      console.error('[Express Brand Rules Route Error]:', err?.stack || err?.message || err);
+      return res.status(500).json({ error: 'Unable to process brand guidelines upload.' });
+    }
+  });
+
+  app.post('/api/brand-rules/save', async (req, res) => {
+    const result = await handleSaveBrandRules(req.headers.authorization, req.body);
+    res.status(result.status).json(result.data);
+  });
+
+  app.post('/api/brand-rules/remove', async (req, res) => {
+    const result = await handleRemoveBrandRules(req.headers.authorization, req.body);
     res.status(result.status).json(result.data);
   });
 

@@ -35,14 +35,24 @@ const MARKETING_BUDGETS: MarketingBudget[] = [
   'Over $2,000/month',
 ];
 
-const RECOMMENDED_GOALS: string[] = [
+const getRecommendedGoals = (isNonprofit: boolean): string[] => [
   'Build a reliable organic inbound funnel',
-  'Secure first 20 paying customers or recurring supporters',
-  'Expand monthly recurring donor or subscriber base',
-  'Win competitive grants or close investment funding',
-  'Launch major campaign, product, or annual appeal',
+  isNonprofit
+    ? 'Secure first 20 recurring donors'
+    : 'Secure first 20 paying customers',
+  isNonprofit
+    ? 'Expand monthly recurring donor base'
+    : 'Expand monthly recurring customer base',
+  isNonprofit
+    ? 'Win competitive grants or close funding goals'
+    : 'Close new partnerships or investment funding',
+  isNonprofit
+    ? 'Launch major campaign, program, or annual appeal'
+    : 'Launch major campaign, product, or seasonal offer',
   'Establish clear brand differentiation & awareness',
-  'Grow community, volunteer, or partner network',
+  isNonprofit
+    ? 'Grow community, volunteer, or partner network'
+    : 'Grow customer referral or partner network',
   'Increase press coverage & thought leadership',
 ];
 
@@ -55,6 +65,9 @@ export const OrganizationProfileForm: React.FC<OrganizationProfileFormProps> = (
   onCancel,
 }) => {
   const existing = user.organizationProfile;
+  const resolvedOrgType = existing?.type || organization?.type;
+  const isNonprofit = resolvedOrgType === 'Nonprofit';
+  const recommendedGoals = getRecommendedGoals(isNonprofit);
 
   const [orgName, setOrgName] = useState(existing?.orgName || organization?.name || '');
   const [website, setWebsite] = useState(existing?.website || organization?.website || '');
@@ -194,6 +207,7 @@ export const OrganizationProfileForm: React.FC<OrganizationProfileFormProps> = (
     const profile: OrganizationProfile = {
       orgName: orgName.trim(),
       website: website.trim() || undefined,
+      ...(resolvedOrgType ? { type: resolvedOrgType } : {}),
       whatTheyDo: whatTheyDo.trim(),
       targetAudience: targetAudience.trim(),
       goals: selectedGoals,
@@ -323,7 +337,11 @@ export const OrganizationProfileForm: React.FC<OrganizationProfileFormProps> = (
             aria-required="true"
             value={targetAudience}
             onChange={(e) => setTargetAudience(e.target.value)}
-            placeholder="e.g. Public school educators, community foundations, and family philanthropic donors."
+            placeholder={
+              isNonprofit
+                ? 'e.g. Public school educators, community foundations, and family philanthropic donors.'
+                : 'e.g. Operations managers, small business owners, and repeat retail customers.'
+            }
             className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-rose-500"
           />
         </div>
@@ -403,7 +421,7 @@ export const OrganizationProfileForm: React.FC<OrganizationProfileFormProps> = (
               Recommended Goals (Click to toggle):
             </span>
             <div className="flex flex-wrap gap-1.5">
-              {RECOMMENDED_GOALS.map((goal) => {
+              {recommendedGoals.map((goal) => {
                 const isSelected = selectedGoals.includes(goal);
                 return (
                   <button

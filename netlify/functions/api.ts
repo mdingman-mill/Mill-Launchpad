@@ -41,6 +41,9 @@ import {
   handleAdminRemoveOrgMember,
   handleAdminRecalculateOrgUsage,
   handleAdminRecalculateAllUsage,
+  handleSummarizeBrandRules,
+  handleSaveBrandRules,
+  handleRemoveBrandRules,
   handleGeminiGenerate,
   getCorsHeaders,
 } from '../../server';
@@ -473,6 +476,91 @@ export default async (req: Request): Promise<Response> => {
       const orgId = decodeURIComponent(adminRemoveOrgMemberMatch[1]);
       const memberId = decodeURIComponent(adminRemoveOrgMemberMatch[2]);
       const result = await handleAdminRemoveOrgMember(authHeader, orgId, memberId);
+      return new Response(JSON.stringify(result.data), {
+        status: result.status,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+
+    // 9l. Workspace Brand Guidelines & Talking Points (owner-only, no generation credit used)
+    if (method === 'POST' && pathname === '/api/brand-rules/summarize') {
+      try {
+        const formData = await req.formData();
+        const MAX_BYTES = 10 * 1024 * 1024;
+        const readOptionalFile = async (fieldName: string) => {
+          const entry = formData.get(fieldName);
+          if (!entry || typeof entry === 'string') return null;
+          if (entry.size > MAX_BYTES) {
+            throw new Error(`File "${entry.name || fieldName}" exceeds the 10 MB maximum file size.`);
+          }
+          const ab = await entry.arrayBuffer();
+          return {
+            fileName: entry.name || fieldName,
+            mimeType: entry.type || '',
+            buffer: Buffer.from(ab),
+          };
+        };
+
+        const allFileEntries = Array.from(formData.entries()).filter(
+          ([, v]) => typeof v !== 'string'
+        );
+        if (allFileEntries.length > 2) {
+          return new Response(
+            JSON.stringify({ error: 'You can upload up to 2 files ("Brand guidelines" and "Talking points").' }),
+            { status: 400, headers: { 'Content-Type': 'application/json', ...corsHeaders } }
+          );
+        }
+        const unexpectedField = allFileEntries.find(
+          ([k]) => k !== 'guidelinesFile' && k !== 'talkingPointsFile'
+        );
+        if (unexpectedField) {
+          return new Response(
+            JSON.stringify({ error: 'Unexpected file field. Upload files as "Brand guidelines" or "Talking points".' }),
+            { status: 400, headers: { 'Content-Type': 'application/json', ...corsHeaders } }
+          );
+        }
+
+        const guidelinesFile = await readOptionalFile('guidelinesFile');
+        const talkingPointsFile = await readOptionalFile('talkingPointsFile');
+        const orgIdVal = formData.get('organizationId');
+        const guidelinesTextVal = formData.get('guidelinesText');
+        const talkingPointsTextVal = formData.get('talkingPointsText');
+        const replaceVal = formData.get('replaceExisting');
+
+        const result = await handleSummarizeBrandRules(authHeader, {
+          organizationId: typeof orgIdVal === 'string' ? orgIdVal.trim() : undefined,
+          guidelinesFile,
+          talkingPointsFile,
+          guidelinesText: typeof guidelinesTextVal === 'string' ? guidelinesTextVal : undefined,
+          talkingPointsText: typeof talkingPointsTextVal === 'string' ? talkingPointsTextVal : undefined,
+          replaceExisting: typeof replaceVal === 'string' && replaceVal === 'true',
+        });
+        return new Response(JSON.stringify(result.data), {
+          status: result.status,
+          headers: { 'Content-Type': 'application/json', ...corsHeaders },
+        });
+      } catch (uploadErr: any) {
+        const msg = uploadErr?.message || 'Unable to process brand guidelines upload.';
+        const status = msg.includes('10 MB') ? 413 : 400;
+        return new Response(JSON.stringify({ error: msg }), {
+          status,
+          headers: { 'Content-Type': 'application/json', ...corsHeaders },
+        });
+      }
+    }
+
+    if (method === 'POST' && pathname === '/api/brand-rules/save') {
+      const body = await req.json().catch(() => ({}));
+      const result = await handleSaveBrandRules(authHeader, body);
+      return new Response(JSON.stringify(result.data), {
+        status: result.status,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
+
+    if (method === 'POST' && pathname === '/api/brand-rules/remove') {
+      const body = await req.json().catch(() => ({}));
+      const result = await handleRemoveBrandRules(authHeader, body);
       return new Response(JSON.stringify(result.data), {
         status: result.status,
         headers: { 'Content-Type': 'application/json', ...corsHeaders },

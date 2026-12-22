@@ -30,6 +30,8 @@ import {
 interface LibraryViewProps {
   user: User;
   organization?: Organization | null;
+  initialItemId?: string | null;
+  onSelectItemId?: (itemId: string | null) => void;
   onOpenToolWithInputs?: (toolId: string, inputs: Record<string, string>) => void;
   onNavigateToTools?: () => void;
 }
@@ -37,6 +39,8 @@ interface LibraryViewProps {
 export const LibraryView: React.FC<LibraryViewProps> = ({
   user,
   organization,
+  initialItemId,
+  onSelectItemId,
   onOpenToolWithInputs,
   onNavigateToTools,
 }) => {
@@ -60,6 +64,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [copyErrorBanner, setCopyErrorBanner] = useState<string | null>(null);
   const modalRef = useRef<HTMLDivElement>(null);
   const modalTriggerRef = useRef<HTMLElement | null>(null);
+  const autoOpenedItemIdRef = useRef<string | null>(null);
 
   const activeOrgId = organization?.id || user.organizationId || `org_${user.id}`;
   const otherTeams = useMemo(
@@ -77,7 +82,16 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     dataService
       .fetchOutputs(user.organizationId || organization?.id)
       .then((list) => {
-        if (active) setOutputs(list);
+        if (!active) return;
+        setOutputs((prev) => {
+          if (initialItemId && !list.some((o) => o.id === initialItemId)) {
+            const localMatch = prev.find((o) => o.id === initialItemId);
+            if (localMatch) {
+              return [localMatch, ...list];
+            }
+          }
+          return list;
+        });
       })
       .catch(() => {});
 
@@ -110,6 +124,24 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       setOrgOwnerId(organization.ownerId);
     }
   }, [organization?.ownerId]);
+
+  useEffect(() => {
+    if (!initialItemId) {
+      autoOpenedItemIdRef.current = null;
+      return;
+    }
+    if (autoOpenedItemIdRef.current === initialItemId) return;
+    const match = outputs.find((item) => item.id === initialItemId);
+    if (match) {
+      autoOpenedItemIdRef.current = initialItemId;
+      setSelectedOutput(match);
+      setEditTitle(match.title);
+      setEditContent(match.content);
+      setIsEditing(false);
+      setModalCopyTeamOpen(false);
+      setCopyTeamMenuItemId(null);
+    }
+  }, [initialItemId, outputs]);
 
   const refreshOutputs = () => {
     setOutputs([...dataService.getOutputs(user.id)]);
@@ -205,12 +237,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     setIsEditing(startEditing && canEditOrDelete(item));
     setModalCopyTeamOpen(false);
     setCopyTeamMenuItemId(null);
+    onSelectItemId?.(item.id);
   };
 
   const handleCloseModal = () => {
     setSelectedOutput(null);
     setIsEditing(false);
     setModalCopyTeamOpen(false);
+    onSelectItemId?.(null);
   };
 
   useModalFocusTrap({

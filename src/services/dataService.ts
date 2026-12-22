@@ -133,6 +133,7 @@ export const INITIAL_TOOLS: ToolDefinition[] = [
         label: 'Current Alternative or Competitor',
         type: 'text',
         placeholder: 'What do people use or do right now if they do not work with you?',
+        helperText: 'Separate competitors with commas, e.g. Acme Co, Beta Labs.',
       },
     ],
   },
@@ -190,11 +191,30 @@ export const INITIAL_TOOLS: ToolDefinition[] = [
     id: 'social-generator',
     name: 'Social Post Generator',
     category: 'Content',
-    description: 'Craft tailored, high-converting posts for LinkedIn, Instagram, Facebook, and X, plus a 4-week content calendar.',
+    description: 'Craft tailored posts for the social platforms you choose, as a single set or a 4-week calendar.',
     whyThisMatters: 'Builds organic community traction and executive thought leadership without spending thousands on paid ads.',
     enabledGlobally: true,
     minPlanRequired: 'free',
     fields: [
+      {
+        key: 'platforms',
+        label: 'Platforms',
+        type: 'multiselect',
+        required: true,
+        placeholder: 'Select at least one platform...',
+        options: ['Facebook', 'Instagram', 'TikTok', 'LinkedIn', 'X'],
+        helperText: 'Select at least one platform. Saved to your workspace for next time.',
+      },
+      {
+        key: 'socialLength',
+        label: 'Length',
+        type: 'select',
+        required: true,
+        placeholder: 'Select output length...',
+        options: ['Single set', 'Full month'],
+        defaultValue: 'Single set',
+        helperText: 'Full month generates a 4-week calendar and uses 4 credits.',
+      },
       {
         key: 'contentTopic',
         label: 'What story, milestone, or topic do you want to share?',
@@ -239,13 +259,29 @@ export const INITIAL_TOOLS: ToolDefinition[] = [
         required: true,
         placeholder: 'What are you announcing or sharing in this email sequence?',
       },
+      {
+        key: 'ctaUrl',
+        label: 'Call-to-action link',
+        type: 'text',
+        required: false,
+        placeholder: 'https://yourwebsite.com',
+        helperText: 'Optional. Defaults to the website on your brand profile.',
+      },
+      {
+        key: 'senderName',
+        label: 'Sender name',
+        type: 'text',
+        required: false,
+        placeholder: 'e.g., Jordan Taylor',
+        helperText: 'Optional. Defaults to your signed-in name.',
+      },
     ],
   },
   {
     id: 'website-copy',
     name: 'Website Copy Builder',
     category: 'Content',
-    description: 'Complete high-converting website copy for Homepage, About Us, and Services/Programs with SEO meta descriptions.',
+    description: 'Complete high-converting website copy for Homepage, About Us & Founder Story, and Products / Programs / Services with SEO meta descriptions.',
     whyThisMatters: 'Turns passive website visitors into active supporters, qualified leads, and brand believers.',
     enabledGlobally: true,
     minPlanRequired: 'free',
@@ -256,7 +292,7 @@ export const INITIAL_TOOLS: ToolDefinition[] = [
         type: 'select',
         required: true,
         placeholder: 'Select page copy type...',
-        options: ['Homepage Hero & Value Pillars', 'About Us & Founder Story', 'Services / Programs Breakdown'],
+        options: ['Homepage Hero & Value Pillars', 'About Us & Founder Story', 'Products / Programs / Services'],
       },
       {
         key: 'primaryConversionGoal',
@@ -264,6 +300,74 @@ export const INITIAL_TOOLS: ToolDefinition[] = [
         type: 'text',
         required: true,
         placeholder: 'e.g., "Schedule Discovery Call", "Apply for Fellowship", "Start Free Trial"',
+      },
+      {
+        key: 'pageSections',
+        label: 'Sections on this page',
+        type: 'multiselect',
+        required: false,
+        placeholder: 'Choose which sections to include...',
+        options: ['Hero', 'About', 'Products / Programs / Services', 'Proof', 'FAQ', 'Call to Action'],
+        helperText: 'Only the selected sections will be written.',
+      },
+      {
+        key: 'targetLength',
+        label: 'Target length',
+        type: 'select',
+        required: false,
+        placeholder: 'Select target word count...',
+        options: ['Short, about 300 words', 'Medium, about 600 words', 'Long, about 1,000 words'],
+        defaultValue: 'Medium, about 600 words',
+      },
+      {
+        key: 'founderName',
+        label: 'Founder name',
+        type: 'text',
+        required: true,
+        placeholder: 'e.g., Maya Patel',
+        visibleForPageTypes: ['About Us & Founder Story'],
+      },
+      {
+        key: 'founderTitle',
+        label: 'Founder title',
+        type: 'text',
+        required: false,
+        placeholder: 'e.g., Founder & CEO',
+        visibleForPageTypes: ['About Us & Founder Story'],
+      },
+      {
+        key: 'foundingStory',
+        label: 'Founding story',
+        type: 'textarea',
+        required: false,
+        placeholder: 'Share how and why the organization was started (only facts we should include).',
+        visibleForPageTypes: ['About Us & Founder Story'],
+      },
+      {
+        key: 'founderKeyPoints',
+        label: 'Key points to include',
+        type: 'textarea',
+        required: false,
+        placeholder: 'Bullet points or themes you want highlighted on this page.',
+        visibleForPageTypes: ['About Us & Founder Story'],
+      },
+      {
+        key: 'founderCredentials',
+        label: 'Credentials or experience',
+        type: 'textarea',
+        required: false,
+        placeholder: 'e.g., 12 years in industrial manufacturing, former director at Acme Labs',
+        helperText: 'We never invent credentials or history.',
+        visibleForPageTypes: ['About Us & Founder Story'],
+      },
+      {
+        key: 'offerings',
+        label: 'Offerings',
+        type: 'offerings',
+        required: false,
+        maxItems: 8,
+        placeholder: 'Add up to 8 products, programs, or services with their key points.',
+        visibleForPageTypes: ['Products / Programs / Services'],
       },
     ],
   },
@@ -296,6 +400,51 @@ export const INITIAL_TOOLS: ToolDefinition[] = [
         label: 'Human Story or Specific Community Impact',
         type: 'textarea',
         placeholder: 'Describe a specific person or community who benefits directly from this program',
+      },
+      {
+        key: 'campaignGoal',
+        label: 'Campaign goal',
+        type: 'text',
+        required: false,
+        placeholder: 'e.g., Fund winter shelter supplies through March',
+      },
+      {
+        key: 'goalAmount',
+        label: 'Goal amount',
+        type: 'text',
+        required: false,
+        placeholder: 'e.g., $25,000',
+      },
+      {
+        key: 'keyPoints',
+        label: 'Key points to include',
+        type: 'textarea',
+        required: false,
+        placeholder: 'Optional themes, deadlines, or matching-gift details to include.',
+      },
+      {
+        key: 'impactFigures',
+        label: 'Impact figures',
+        type: 'textarea',
+        required: false,
+        placeholder: 'e.g., 420 families served in 2025; $50 provides 1 kit',
+        helperText: 'Only figures you enter will be used. Missing figures become placeholders.',
+      },
+      {
+        key: 'featuredStory',
+        label: 'Featured story',
+        type: 'textarea',
+        required: false,
+        placeholder: 'Optional verified donor or community story to weave into the appeal.',
+      },
+      {
+        key: 'targetLength',
+        label: 'Target length',
+        type: 'select',
+        required: false,
+        placeholder: 'Select target word count...',
+        options: ['Short, about 300 words', 'Medium, about 600 words', 'Long, about 1,000 words'],
+        defaultValue: 'Medium, about 600 words',
       },
     ],
   },
@@ -335,11 +484,18 @@ export const INITIAL_TOOLS: ToolDefinition[] = [
     minPlanRequired: 'free',
     fields: [
       {
-        key: 'primarySearchTopic',
-        label: 'Core Search Topic or Service Category',
+        key: 'mainSearchTopic',
+        label: 'Main topic people search for',
         type: 'text',
         required: true,
-        placeholder: 'e.g., Nonprofit donor management, supply chain anomaly detection, sustainable packaging',
+        placeholder: 'e.g., commercial HVAC maintenance',
+      },
+      {
+        key: 'serviceCategory',
+        label: 'Your service or product category',
+        type: 'text',
+        required: true,
+        placeholder: 'e.g., HVAC services',
       },
       {
         key: 'geographicFocus',
@@ -347,7 +503,7 @@ export const INITIAL_TOOLS: ToolDefinition[] = [
         type: 'select',
         required: true,
         placeholder: 'Select geographic scope...',
-        options: ['Global / Nationwide (Digital)', 'Regional / State-Level', 'Local Community Specific'],
+        options: ['Nationwide (US)', 'Regional / State-Level', 'Local Community Specific'],
       },
     ],
   },
@@ -1205,6 +1361,7 @@ class DataService {
     organizationName: string;
     website?: string;
     notes?: string;
+    interestedTool?: string;
     websiteConfirm?: string;
   }): Promise<{ received: boolean; message: string }> {
     const res = await fetch('/api/invite-requests', {
@@ -1686,6 +1843,92 @@ class DataService {
       teams: (data.teams || []) as TeamSummary[],
       pendingTeamInvites: (data.pendingTeamInvites || []) as TeamInvite[],
     };
+  }
+
+  /* =========================================================================
+   * BRAND GUIDELINES & TALKING POINTS (Owner-only server endpoints)
+   * ========================================================================= */
+  public async uploadAndSummarizeBrandRules(payload: {
+    organizationId?: string;
+    guidelinesFile?: File | null;
+    talkingPointsFile?: File | null;
+    guidelinesText?: string;
+    talkingPointsText?: string;
+    replaceExisting?: boolean;
+  }): Promise<{ organization: Organization; brandRulesSummary: string; brandRulesMeta: Organization['brandRulesMeta'] }> {
+    const token = await auth.currentUser?.getIdToken();
+    if (!token) throw new Error('You must be signed in to update brand rules.');
+
+    const formData = new FormData();
+    if (payload.organizationId) formData.append('organizationId', payload.organizationId);
+    if (payload.guidelinesFile) formData.append('guidelinesFile', payload.guidelinesFile);
+    if (payload.talkingPointsFile) formData.append('talkingPointsFile', payload.talkingPointsFile);
+    if (payload.guidelinesText?.trim()) formData.append('guidelinesText', payload.guidelinesText.trim());
+    if (payload.talkingPointsText?.trim()) formData.append('talkingPointsText', payload.talkingPointsText.trim());
+    if (payload.replaceExisting) formData.append('replaceExisting', 'true');
+
+    const res = await fetch('/api/brand-rules/summarize', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: formData,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || 'Failed to summarize brand guidelines and talking points.');
+    }
+    if (data.organization) this.setCachedOrganization(data.organization as Organization);
+    return {
+      organization: data.organization as Organization,
+      brandRulesSummary: data.brandRulesSummary as string,
+      brandRulesMeta: data.brandRulesMeta as Organization['brandRulesMeta'],
+    };
+  }
+
+  public async saveBrandRulesSummary(
+    summary: string,
+    organizationId?: string
+  ): Promise<{ organization: Organization; brandRulesSummary: string; brandRulesMeta: Organization['brandRulesMeta'] }> {
+    const token = await auth.currentUser?.getIdToken();
+    if (!token) throw new Error('You must be signed in to save brand rules.');
+
+    const res = await fetch('/api/brand-rules/save', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ organizationId, summary }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || 'Failed to save brand rules.');
+    }
+    if (data.organization) this.setCachedOrganization(data.organization as Organization);
+    return {
+      organization: data.organization as Organization,
+      brandRulesSummary: data.brandRulesSummary as string,
+      brandRulesMeta: data.brandRulesMeta as Organization['brandRulesMeta'],
+    };
+  }
+
+  public async removeBrandRules(organizationId?: string): Promise<Organization> {
+    const token = await auth.currentUser?.getIdToken();
+    if (!token) throw new Error('You must be signed in to remove brand rules.');
+
+    const res = await fetch('/api/brand-rules/remove', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ organizationId }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || 'Failed to remove brand rules.');
+    }
+    if (data.organization) this.setCachedOrganization(data.organization as Organization);
+    return data.organization as Organization;
   }
 
   /* =========================================================================

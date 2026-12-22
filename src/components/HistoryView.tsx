@@ -27,6 +27,7 @@ interface HistoryViewProps {
   user: User;
   organization?: Organization | null;
   onRerun: (toolId: string, inputs: Record<string, string>) => void;
+  onOpenLibraryItem?: (itemId: string) => void;
   onNavigateToTools?: () => void;
 }
 
@@ -36,6 +37,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   user,
   organization,
   onRerun,
+  onOpenLibraryItem,
   onNavigateToTools,
 }) => {
   const [historyItems, setHistoryItems] = useState<GenerationHistoryItem[]>(() =>
@@ -56,7 +58,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   const [selectedRecord, setSelectedRecord] = useState<GenerationHistoryItem | null>(null);
   const modalRef = useRef<HTMLDivElement>(null);
   const modalTriggerRef = useRef<HTMLElement | null>(null);
-  const [savedLibraryIds, setSavedLibraryIds] = useState<Record<string, boolean>>({});
+  const [savedLibraryIds, setSavedLibraryIds] = useState<Record<string, string>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
@@ -191,7 +193,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
 
   const handleSaveToLibrary = (item: GenerationHistoryItem) => {
     const toolDef = tools.find((t) => t.id === item.toolId);
-    dataService.saveOutput({
+    const saved = dataService.saveOutput({
       orgId: user.organizationId || organization?.id || item.orgId,
       userId: user.id,
       userName: user.name || user.email,
@@ -203,10 +205,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       userInputs: item.inputs || {},
     });
 
-    setSavedLibraryIds((prev) => ({ ...prev, [item.id]: true }));
-    setTimeout(() => {
-      setSavedLibraryIds((prev) => ({ ...prev, [item.id]: false }));
-    }, 3000);
+    setSavedLibraryIds((prev) => ({ ...prev, [item.id]: saved.id }));
   };
 
   const handleDelete = async (item: GenerationHistoryItem) => {
@@ -473,26 +472,31 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                     <span>Open</span>
                   </button>
 
-                  <button
-                    onClick={() => handleSaveToLibrary(item)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition-colors ${
-                      savedToLib
-                        ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                        : 'bg-white border-slate-200 hover:bg-emerald-50 hover:border-emerald-200 text-slate-700 hover:text-emerald-800'
-                    }`}
-                  >
-                    {savedToLib ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-emerald-600" />
-                        <span>Saved!</span>
-                      </>
-                    ) : (
-                      <>
-                        <BookmarkPlus className="w-3.5 h-3.5" />
-                        <span>Save to Library</span>
-                      </>
-                    )}
-                  </button>
+                  {savedToLib ? (
+                    <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-50 border border-emerald-200 text-emerald-800">
+                      <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      <span>Saved to Library</span>
+                      <a
+                        href={`/library/${encodeURIComponent(savedToLib)}`}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          onOpenLibraryItem?.(savedToLib);
+                        }}
+                        className="underline font-bold text-emerald-900 hover:text-emerald-950 whitespace-nowrap"
+                      >
+                        Open Library
+                      </a>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => handleSaveToLibrary(item)}
+                      className="px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition-colors bg-white border-slate-200 hover:bg-emerald-50 hover:border-emerald-200 text-slate-700 hover:text-emerald-800 cursor-pointer"
+                    >
+                      <BookmarkPlus className="w-3.5 h-3.5" />
+                      <span>Save to Library</span>
+                    </button>
+                  )}
 
                   <button
                     onClick={() => onRerun(item.toolId, item.inputs || {})}
@@ -619,26 +623,33 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                   <span>{copiedId === selectedRecord.id ? 'Copied' : 'Copy'}</span>
                 </button>
 
-                <button
-                  onClick={() => handleSaveToLibrary(selectedRecord)}
-                  className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-colors ${
-                    savedLibraryIds[selectedRecord.id]
-                      ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                      : 'border-slate-200 hover:bg-emerald-50 hover:border-emerald-200 text-slate-700 hover:text-emerald-800'
-                  }`}
-                >
-                  {savedLibraryIds[selectedRecord.id] ? (
-                    <>
-                      <Check className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>Saved to Library!</span>
-                    </>
-                  ) : (
-                    <>
-                      <BookmarkPlus className="w-3.5 h-3.5" />
-                      <span>Save to Library</span>
-                    </>
-                  )}
-                </button>
+                {savedLibraryIds[selectedRecord.id] ? (
+                  <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-semibold bg-emerald-50 border-emerald-200 text-emerald-800">
+                    <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span>Saved to Library</span>
+                    <a
+                      href={`/library/${encodeURIComponent(savedLibraryIds[selectedRecord.id])}`}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        const targetId = savedLibraryIds[selectedRecord.id];
+                        setSelectedRecord(null);
+                        onOpenLibraryItem?.(targetId);
+                      }}
+                      className="underline font-bold text-emerald-900 hover:text-emerald-950 whitespace-nowrap"
+                    >
+                      Open Library
+                    </a>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => handleSaveToLibrary(selectedRecord)}
+                    className="px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-colors border-slate-200 hover:bg-emerald-50 hover:border-emerald-200 text-slate-700 hover:text-emerald-800 cursor-pointer"
+                  >
+                    <BookmarkPlus className="w-3.5 h-3.5" />
+                    <span>Save to Library</span>
+                  </button>
+                )}
 
                 <button
                   onClick={() => {

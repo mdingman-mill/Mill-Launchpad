@@ -65,6 +65,11 @@ export default function App() {
   const [selectedToolId, setSelectedToolId] = useState<string | null>(() =>
     initialRoute.kind === 'app' && initialRoute.view === 'tools' ? initialRoute.toolId ?? null : null
   );
+  const [selectedLibraryItemId, setSelectedLibraryItemId] = useState<string | null>(() =>
+    initialRoute.kind === 'app' && initialRoute.view === 'library'
+      ? initialRoute.libraryItemId ?? null
+      : null
+  );
   const [accountTabRequest, setAccountTabRequest] = useState<
     { tab: AccountTabKey; edit?: boolean; key: number } | undefined
   >(() =>
@@ -130,6 +135,7 @@ export default function App() {
 
       let nextView: AppView = 'tools';
       let nextToolId: string | null = null;
+      let nextLibraryItemId: string | null = null;
       let nextAccountTab: AccountTabKey | undefined;
       let nextAdminTab: AdminTabKey | undefined;
 
@@ -140,6 +146,7 @@ export default function App() {
         } else {
           nextView = parsed.view;
           nextToolId = parsed.view === 'tools' ? parsed.toolId ?? null : null;
+          nextLibraryItemId = parsed.view === 'library' ? parsed.libraryItemId ?? null : null;
           nextAccountTab = parsed.accountTab;
           nextAdminTab = parsed.adminTab;
         }
@@ -147,6 +154,7 @@ export default function App() {
 
       setActiveView(nextView);
       setSelectedToolId(nextToolId);
+      setSelectedLibraryItemId(nextLibraryItemId);
       setOnboardingOpen(false);
 
       if (nextView === 'account') {
@@ -175,6 +183,7 @@ export default function App() {
             : buildAppPath({
                 view: nextView,
                 toolId: nextToolId,
+                libraryItemId: nextLibraryItemId,
                 accountTab: nextView === 'account' && nextAccountTab && nextAccountTab !== 'plan' ? nextAccountTab : nextAccountTab === 'plan' && currentNormalized === '/account/plan' ? 'plan' : undefined,
                 adminTab: nextView === 'admin' && nextAdminTab && nextAdminTab !== 'dashboard' ? nextAdminTab : nextAdminTab === 'dashboard' && currentNormalized === '/admin/dashboard' ? 'dashboard' : undefined,
               });
@@ -199,6 +208,7 @@ export default function App() {
       target: {
         view: AppView;
         toolId?: string | null;
+        libraryItemId?: string | null;
         accountTab?: AccountTabKey;
         accountEdit?: boolean;
         adminTab?: AdminTabKey;
@@ -208,6 +218,7 @@ export default function App() {
       const user = currentUserRef.current;
       let nextView = target.view;
       let nextToolId = nextView === 'tools' ? target.toolId ?? null : null;
+      const nextLibraryItemId = nextView === 'library' ? target.libraryItemId ?? null : null;
       if (nextView === 'admin' && user && user.role !== 'super_admin') {
         nextView = 'tools';
         nextToolId = null;
@@ -217,6 +228,7 @@ export default function App() {
       setOnboardingOpen(false);
       setActiveView(nextView);
       setSelectedToolId(nextToolId);
+      setSelectedLibraryItemId(nextLibraryItemId);
 
       if (nextView === 'account') {
         const tab = target.accountTab || 'plan';
@@ -232,6 +244,7 @@ export default function App() {
         const targetPath = buildAppPath({
           view: nextView,
           toolId: nextToolId,
+          libraryItemId: nextLibraryItemId,
           accountTab: nextView === 'account' ? target.accountTab : undefined,
           adminTab: nextView === 'admin' ? target.adminTab : undefined,
         });
@@ -536,6 +549,14 @@ export default function App() {
                         });
                       }
                     }}
+                    onSocialPlatformsSaved={(platforms) => {
+                      if (currentOrganization) {
+                        setCurrentOrganization({
+                          ...currentOrganization,
+                          preferredSocialPlatforms: platforms,
+                        });
+                      }
+                    }}
                     onRequireUpgrade={() => {
                       if (platformSettings.inviteOnlyMode) return;
                       setUpgradeReason('upgrade_click');
@@ -548,6 +569,7 @@ export default function App() {
                       navigateTo({ view: 'account', accountTab: 'profile' });
                     }}
                     onSavedToLibrary={() => {}}
+                    onOpenLibraryItem={(itemId) => navigateTo({ view: 'library', libraryItemId: itemId })}
                     onToolCompleted={handleToolCompleted}
                   />
                 ))}
@@ -556,6 +578,14 @@ export default function App() {
               <LibraryView
                 user={currentUser}
                 organization={currentOrganization}
+                initialItemId={selectedLibraryItemId}
+                onSelectItemId={(itemId) => {
+                  setSelectedLibraryItemId(itemId);
+                  const nextPath = buildAppPath({ view: 'library', libraryItemId: itemId });
+                  if (typeof window !== 'undefined' && normalizePathname(window.location.pathname) !== nextPath) {
+                    window.history.pushState({}, '', nextPath);
+                  }
+                }}
                 onOpenToolWithInputs={(toolId, inputs) => {
                   const key = navKeyRef.current++;
                   setPendingToolLaunch({ toolId, inputs, key });
@@ -574,6 +604,7 @@ export default function App() {
                   setPendingToolLaunch({ toolId, inputs, key });
                   navigateTo({ view: 'tools', toolId });
                 }}
+                onOpenLibraryItem={(itemId) => navigateTo({ view: 'library', libraryItemId: itemId })}
                 onNavigateToTools={() => navigateTo({ view: 'tools', toolId: null })}
               />
             )}

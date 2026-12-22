@@ -21,6 +21,21 @@ export type PlanId = 'free' | 'pro' | 'team' | 'complimentary';
 
 export type OrgRole = 'owner' | 'member';
 
+export interface BrandRulesSourceMeta {
+  type: 'file' | 'text';
+  label: string;
+  updatedAt: string;
+}
+
+export interface BrandRulesMeta {
+  guidelines?: BrandRulesSourceMeta;
+  talkingPoints?: BrandRulesSourceMeta;
+  wordCount: number;
+  updatedAt: string;
+  updatedBy?: string;
+  updatedByName?: string;
+}
+
 export interface Organization {
   id: string;
   name: string;
@@ -40,6 +55,9 @@ export interface Organization {
   brandTone?: BrandTone[];
   budget?: MarketingBudget;
   website?: string;
+  preferredSocialPlatforms?: string[];
+  brandRulesSummary?: string;
+  brandRulesMeta?: BrandRulesMeta;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -194,6 +212,7 @@ export interface InviteRequest {
   organizationName: string;
   website?: string;
   notes?: string;
+  interestedTool?: string;
   status: InviteRequestStatus;
   inviteId?: string;
   createdAt: string;
@@ -268,10 +287,12 @@ export interface ToolDefinition {
     label: string;
     placeholder: string;
     helperText?: string;
-    type?: 'text' | 'textarea' | 'select';
+    type?: 'text' | 'textarea' | 'select' | 'multiselect' | 'offerings';
     options?: string[];
     defaultValue?: string;
     required?: boolean;
+    visibleForPageTypes?: string[];
+    maxItems?: number;
   }>;
 }
 

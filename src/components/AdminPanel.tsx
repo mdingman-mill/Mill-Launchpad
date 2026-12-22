@@ -2282,8 +2282,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                               </div>
                             )}
                           </td>
-                          <td className="py-3 px-3 text-slate-600 text-[11px] max-w-[240px]">
-                            <p className="line-clamp-2">{reqItem.notes || '—'}</p>
+                          <td className="py-3 px-3 text-slate-600 text-[11px] max-w-[240px] space-y-1">
+                            {reqItem.interestedTool && (
+                              <div className="text-[11px] font-bold text-rose-700">
+                                Interested in: {reqItem.interestedTool}
+                              </div>
+                            )}
+                            <p className="line-clamp-2">{reqItem.notes || (reqItem.interestedTool ? '' : '—')}</p>
                           </td>
                           <td className="py-3 px-3 text-slate-500 text-[11px] whitespace-nowrap">
                             {new Date(reqItem.createdAt).toLocaleDateString()}

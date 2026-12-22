@@ -51,6 +51,7 @@ export type ParsedAppRoute =
       kind: 'app';
       view: AppView;
       toolId?: string | null;
+      libraryItemId?: string | null;
       accountTab?: AccountTabKey;
       adminTab?: AdminTabKey;
     }
@@ -110,8 +111,17 @@ export function parseAppRoute(
     return { kind: 'unknown' };
   }
 
-  if (head === 'library' && parts.length === 1) {
-    return { kind: 'app', view: 'library' };
+  if (head === 'library') {
+    if (parts.length === 1) {
+      return { kind: 'app', view: 'library', libraryItemId: null };
+    }
+    if (parts.length === 2) {
+      const libraryItemId = decodeURIComponent(parts[1]);
+      if (libraryItemId) {
+        return { kind: 'app', view: 'library', libraryItemId };
+      }
+    }
+    return { kind: 'unknown' };
   }
 
   if (head === 'history' && parts.length === 1) {
@@ -150,6 +160,7 @@ export function parseAppRoute(
 export function buildAppPath(params: {
   view: AppView;
   toolId?: string | null;
+  libraryItemId?: string | null;
   accountTab?: AccountTabKey;
   adminTab?: AdminTabKey;
 }): string {
@@ -157,7 +168,7 @@ export function buildAppPath(params: {
     case 'tools':
       return params.toolId ? `/tools/${encodeURIComponent(params.toolId)}` : '/tools';
     case 'library':
-      return '/library';
+      return params.libraryItemId ? `/library/${encodeURIComponent(params.libraryItemId)}` : '/library';
     case 'history':
       return '/history';
     case 'account':

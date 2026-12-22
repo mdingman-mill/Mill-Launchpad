@@ -116,6 +116,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [reqOrg, setReqOrg] = useState('');
   const [reqWebsite, setReqWebsite] = useState('');
   const [reqNotes, setReqNotes] = useState('');
+  const [interestedTool, setInterestedTool] = useState('');
   const [reqHoneypot, setReqHoneypot] = useState('');
   const [isSubmittingRequest, setIsSubmittingRequest] = useState(false);
   const [requestError, setRequestError] = useState<string | null>(null);
@@ -171,6 +172,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         organizationName: trimmedOrg,
         website: reqWebsite.trim(),
         notes: reqNotes.trim(),
+        interestedTool: interestedTool || undefined,
         websiteConfirm: reqHoneypot,
       });
       setSubmittedRequest({
@@ -194,7 +196,24 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     setReqOrg('');
     setReqWebsite('');
     setReqNotes('');
+    setInterestedTool('');
     setReqHoneypot('');
+  };
+
+  const handleRequestToolInvite = (toolName: string) => {
+    setSubmittedRequest(null);
+    setRequestError(null);
+    setInterestedTool(toolName);
+    const el = document.getElementById('request-invite');
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    window.setTimeout(() => {
+      const nameInput = document.getElementById('invite-req-name');
+      if (nameInput instanceof HTMLInputElement) {
+        nameInput.focus({ preventScroll: true });
+      }
+    }, 350);
   };
 
   return (
@@ -382,7 +401,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 Edit, Share, and Download
               </h3>
               <p className="text-sm text-slate-600 leading-relaxed">
-                Refine your drafts, save them to your team library, and download Word or PDF files ready for review.
+                Refine your drafts, save them to your team library, and download Word (.docx) or plain text (.txt) files ready for review.
               </p>
             </div>
           </div>
@@ -507,12 +526,29 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <div className="space-y-3">
                   <p className="text-xs font-bold text-slate-900">What You Enter</p>
                   <ul className="space-y-2.5 text-xs text-slate-600">
-                    {activeTool.fields.map((field) => (
-                      <li key={field.key} className="space-y-0.5 pb-2.5 border-b border-slate-100 last:border-b-0 last:pb-0">
-                        <p className="font-semibold text-slate-800">{field.label}</p>
-                        <p className="text-slate-500 leading-relaxed">{field.placeholder}</p>
-                      </li>
-                    ))}
+                    {activeTool.fields.map((field) => {
+                      const hasChoices =
+                        (field.type === 'select' || field.type === 'multiselect') &&
+                        Array.isArray(field.options) &&
+                        field.options.length > 0;
+                      return (
+                        <li key={field.key} className="space-y-1 pb-2.5 border-b border-slate-100 last:border-b-0 last:pb-0">
+                          <p className="font-semibold text-slate-800">{field.label}</p>
+                          {hasChoices ? (
+                            <ul className="pl-4 list-disc space-y-0.5 text-slate-600 leading-relaxed">
+                              {field.options!.map((opt) => (
+                                <li key={opt}>{opt}</li>
+                              ))}
+                            </ul>
+                          ) : (
+                            <p className="text-slate-500 leading-relaxed">{field.placeholder}</p>
+                          )}
+                          {field.helperText && (
+                            <p className="text-[11px] text-slate-400 leading-relaxed">{field.helperText}</p>
+                          )}
+                        </li>
+                      );
+                    })}
                   </ul>
                 </div>
 
@@ -533,13 +569,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <p className="text-xs text-slate-500">
                   Uses your saved brand profile automatically.
                 </p>
-                <a
-                  href="#request-invite"
-                  className="inline-flex items-center gap-1.5 text-xs font-bold text-rose-600 hover:text-rose-700 whitespace-nowrap shrink-0"
+                <button
+                  type="button"
+                  onClick={() => handleRequestToolInvite(activeTool.name)}
+                  className="inline-flex items-center gap-1.5 text-xs font-bold text-rose-600 hover:text-rose-700 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <span>Request an Invite to Try This Tool</span>
                   <ArrowRight className="w-3.5 h-3.5" />
-                </a>
+                </button>
               </div>
             </div>
           )}
@@ -610,7 +647,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   <FileText className="w-5 h-5 text-rose-400" />
                   <h3 className="text-base font-bold font-heading">A Library Your Team Shares</h3>
                   <p className="text-xs text-slate-300 leading-relaxed">
-                    Save, edit, and reuse drafts. Copy work between teams, and download Word or Markdown files.
+                    Save, edit, and reuse drafts. Copy work between teams, and download Word (.docx) or plain text (.txt) files.
                   </p>
                 </div>
 
@@ -782,6 +819,22 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   >
                     <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
                     <span>{requestError}</span>
+                  </div>
+                )}
+
+                {interestedTool && (
+                  <div className="px-3.5 py-2.5 bg-rose-50/70 border border-rose-200 rounded-xl text-xs text-rose-900 flex items-center justify-between gap-2">
+                    <span>
+                      <strong className="font-bold">Interested in:</strong> {interestedTool}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setInterestedTool('')}
+                      aria-label="Remove selected tool"
+                      className="text-[11px] font-semibold text-rose-700 hover:text-rose-900 underline cursor-pointer shrink-0"
+                    >
+                      Remove
+                    </button>
                   </div>
                 )}
 
