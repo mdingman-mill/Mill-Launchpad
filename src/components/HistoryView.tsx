@@ -182,6 +182,10 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
     });
   }, [historyItems, selectedMemberFilter, selectedToolFilter, datePreset, specificDate]);
 
+  const isFullMonthEntry = (item: GenerationHistoryItem): boolean =>
+    item.creditsUsed === 4 ||
+    (item.toolId === 'social-generator' && item.inputs?.socialLength === 'Full month');
+
   const extractTitleFromRecord = (item: GenerationHistoryItem): string => {
     const firstHeadingMatch = item.output.match(/^#\s+(.+)$/m);
     if (firstHeadingMatch?.[1]) {
@@ -428,6 +432,11 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                     <span className="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-slate-900 text-white">
                       {item.toolName}
                     </span>
+                    {isFullMonthEntry(item) && (
+                      <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                        4 credits
+                      </span>
+                    )}
                     <span className="text-[11px] text-slate-600 flex items-center gap-1 font-medium">
                       <UserIcon className="w-3 h-3 text-slate-400" />
                       {item.userName || 'Team Member'}
@@ -541,6 +550,11 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                   <span className="text-[10px] uppercase tracking-wider font-bold text-rose-400">
                     {selectedRecord.toolName}
                   </span>
+                  {isFullMonthEntry(selectedRecord) && (
+                    <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-400/20 text-amber-200 border border-amber-400/30">
+                      4 credits
+                    </span>
+                  )}
                   <span className="text-[10px] text-slate-400 font-mono">
                     • {selectedRecord.model} • {(selectedRecord.durationMs / 1000).toFixed(1)}s
                   </span>

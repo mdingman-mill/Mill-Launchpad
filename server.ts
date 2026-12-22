@@ -4535,10 +4535,12 @@ async function computeOrganizationPeriodUsage(orgDocSnap: FirebaseFirestore.Docu
     if (Number.isNaN(createdMs) || createdMs < periodStartMs) {
       continue;
     }
-    newOrgUsage += 1;
+    const rawCredits = Number(hData.creditsUsed);
+    const creditsUsed = Number.isFinite(rawCredits) && rawCredits > 0 ? rawCredits : 1;
+    newOrgUsage += creditsUsed;
     const authorId = typeof hData.userId === 'string' ? hData.userId : '';
     if (authorId) {
-      memberCounts.set(authorId, (memberCounts.get(authorId) || 0) + 1);
+      memberCounts.set(authorId, (memberCounts.get(authorId) || 0) + creditsUsed);
     }
   }
 
@@ -5947,6 +5949,7 @@ ${unselected.length > 0 ? `- DO NOT write any posts for unselected platforms: ${
             output: fullText,
             model: modelUsedFinal,
             durationMs: totalRequestTime,
+            creditsUsed: creditCost,
             createdAt: historyCreatedAt,
           })
           .then(async () => {
@@ -6030,7 +6033,12 @@ ${unselected.length > 0 ? `- DO NOT write any posts for unselected platforms: ${
 // =========================================================================
 // BRAND GUIDELINES & TALKING POINTS (Owner-only, no generation credit used)
 // =========================================================================
-const MAX_BRAND_DOC_BYTES = 10 * 1024 * 1024; // 10 MB per file
+export const MAX_BRAND_DOC_BYTES = 4 * 1024 * 1024; // 4 MB per file (stays under Netlify's 6 MB payload limit)
+export const BRAND_FILE_TOO_LARGE_MSG =
+  'Files must be 4 MB or smaller. Try a shorter version or paste the key sections as text.';
+const MAX_BRAND_RULES_SUMMARIES_PER_DAY = 10;
+const BRAND_RULES_DAILY_LIMIT_MSG =
+  "You've reached today's limit for summarizing brand files. Try again tomorrow.";
 const MAX_BRAND_RULES_WORDS = 1500;
 const MAX_BRAND_SOURCE_CHARS = 120000;
 const MAX_COMBINED_BRAND_CHARS = 200000;
@@ -6087,7 +6095,7 @@ function validateBrandDocumentFile(file: BrandUploadedFile): 'pdf' | 'docx' {
     throw new HttpError(400, `The uploaded file "${safeName}" is empty.`);
   }
   if (file.buffer.length > MAX_BRAND_DOC_BYTES) {
-    throw new HttpError(413, `File "${safeName}" exceeds the 10 MB maximum file size.`);
+    throw new HttpError(413, BRAND_FILE_TOO_LARGE_MSG);
   }
 
   const ext = path.extname(safeName).toLowerCase();
@@ -6098,7 +6106,7 @@ function validateBrandDocumentFile(file: BrandUploadedFile): 'pdf' | 'docx' {
   if (!isPdfExt && !isDocxExt) {
     throw new HttpError(
       400,
-      `Unsupported file type for "${safeName}". Only PDF (.pdf) and Word (.docx) files up to 10 MB are accepted.`
+      `Unsupported file type for "${safeName}". Only PDF (.pdf) and Word (.docx) files up to 4 MB are accepted.`
     );
   }
 
@@ -6173,16 +6181,50 @@ async function extractTextFromBrandFile(file: BrandUploadedFile): Promise<string
   }
 }
 
-async function authorizeBrandRulesOwner(
-  authHeader: string | null | undefined,
-  requestedOrgId?: string
-): Promise<{
+export interface BrandRulesAuthContext {
   uid: string;
   userName: string;
   userEmail?: string;
   orgId: string;
   orgData: any;
-}> {
+}
+
+function getUtcDateKey(date: Date = new Date()): string {
+  const year = date.getUTCFullYear();
+  const month = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(date.getUTCDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+async function enforceBrandRulesDailyLimit(orgId: string): Promise<void> {
+  const todayKey = getUtcDateKey();
+  const rateLimitRef = adminDb
+    .collection('organizations')
+    .doc(orgId)
+    .collection('rateLimits')
+    .doc('brandRulesSummary');
+
+  await adminDb.runTransaction(async (tx) => {
+    const snap = await tx.get(rateLimitRef);
+    const data = snap.exists ? snap.data() || {} : {};
+    const currentCount = data.date === todayKey ? Number(data.count || 0) : 0;
+
+    if (currentCount >= MAX_BRAND_RULES_SUMMARIES_PER_DAY) {
+      throw new HttpError(429, BRAND_RULES_DAILY_LIMIT_MSG);
+    }
+
+    tx.set(rateLimitRef, {
+      date: todayKey,
+      count: currentCount + 1,
+      updatedAt: new Date().toISOString(),
+    });
+  });
+}
+
+export async function authorizeBrandRulesOwner(
+  authHeader: string | null | undefined,
+  requestedOrgId?: string
+): Promise<BrandRulesAuthContext> {
   const verifiedUser = await verifyFirebaseTokenFromHeader(authHeader);
   const uid = verifiedUser.uid;
   const userSnap = await adminDb.collection('users').doc(uid).get();
@@ -6227,10 +6269,26 @@ async function authorizeBrandRulesOwner(
 
 export async function handleSummarizeBrandRules(
   authHeader: string | null | undefined,
-  payload: BrandRulesUploadPayload
+  payload: BrandRulesUploadPayload,
+  preAuthorizedCtx?: BrandRulesAuthContext
 ): Promise<{ status: number; data: any }> {
   try {
-    const authCtx = await authorizeBrandRulesOwner(authHeader, payload?.organizationId);
+    const authCtx =
+      preAuthorizedCtx || (await authorizeBrandRulesOwner(authHeader, payload?.organizationId));
+
+    if (
+      preAuthorizedCtx &&
+      payload?.organizationId &&
+      payload.organizationId.trim() &&
+      payload.organizationId.trim() !== preAuthorizedCtx.orgId
+    ) {
+      return {
+        status: 403,
+        data: {
+          error: 'Only the team owner can upload, edit, or remove brand guidelines and talking points.',
+        },
+      };
+    }
 
     const hasGuidelinesInput = Boolean(
       payload?.guidelinesFile || (typeof payload?.guidelinesText === 'string' && payload.guidelinesText.trim())
@@ -6291,6 +6349,8 @@ export async function handleSummarizeBrandRules(
         data: { error: 'Summarization service is temporarily unavailable. Please try again later.' },
       };
     }
+
+    await enforceBrandRulesDailyLimit(authCtx.orgId);
 
     const genAI = new GoogleGenAI({
       apiKey: currentKey,
@@ -6506,7 +6566,7 @@ export async function handleRemoveBrandRules(
   }
 }
 
-// Helper for Express multipart parsing (enforces 10 MB per file, max 2 files, strictly in memory)
+// Helper for Express multipart parsing (enforces 4 MB per file, max 2 files, strictly in memory)
 export function parseBrandRulesMultipartExpress(req: express.Request): Promise<BrandRulesUploadPayload> {
   return new Promise((resolve, reject) => {
     const contentType = req.headers['content-type'] || '';
@@ -6569,7 +6629,7 @@ export function parseBrandRulesMultipartExpress(req: express.Request): Promise<B
         if (totalSize > MAX_BRAND_DOC_BYTES) {
           hitLimit = true;
           chunks.length = 0;
-          fail(new HttpError(413, `File "${safeName}" exceeds the 10 MB maximum file size.`));
+          fail(new HttpError(413, BRAND_FILE_TOO_LARGE_MSG));
           return;
         }
         chunks.push(chunk);
@@ -6578,7 +6638,7 @@ export function parseBrandRulesMultipartExpress(req: express.Request): Promise<B
       stream.on('limit', () => {
         hitLimit = true;
         chunks.length = 0;
-        fail(new HttpError(413, `File "${safeName}" exceeds the 10 MB maximum file size.`));
+        fail(new HttpError(413, BRAND_FILE_TOO_LARGE_MSG));
       });
 
       stream.on('end', () => {
@@ -6865,10 +6925,14 @@ if (process.env.SERVERLESS !== 'true') {
   // Workspace Brand Guidelines & Talking Points (owner-only, no generation credit used)
   app.post('/api/brand-rules/summarize', async (req, res) => {
     try {
-      // Verify auth before reading uploaded multipart stream
-      await verifyFirebaseTokenFromHeader(req.headers.authorization);
+      // Verify Firebase ID token and team ownership BEFORE reading/parsing the upload body
+      const requestedOrgId =
+        typeof req.query.organizationId === 'string' && req.query.organizationId.trim()
+          ? req.query.organizationId.trim()
+          : undefined;
+      const authCtx = await authorizeBrandRulesOwner(req.headers.authorization, requestedOrgId);
       const payload = await parseBrandRulesMultipartExpress(req);
-      const result = await handleSummarizeBrandRules(req.headers.authorization, payload);
+      const result = await handleSummarizeBrandRules(req.headers.authorization, payload, authCtx);
       return res.status(result.status).json(result.data);
     } catch (err: any) {
       if (err instanceof HttpError) {

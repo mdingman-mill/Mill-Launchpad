@@ -251,6 +251,7 @@ export interface GenerationHistoryItem {
   output: string;
   model: string;
   durationMs: number;
+  creditsUsed?: number;
   createdAt: string;
 }
 

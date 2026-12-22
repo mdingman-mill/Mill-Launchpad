@@ -1867,7 +1867,11 @@ class DataService {
     if (payload.talkingPointsText?.trim()) formData.append('talkingPointsText', payload.talkingPointsText.trim());
     if (payload.replaceExisting) formData.append('replaceExisting', 'true');
 
-    const res = await fetch('/api/brand-rules/summarize', {
+    const url = payload.organizationId
+      ? `/api/brand-rules/summarize?organizationId=${encodeURIComponent(payload.organizationId)}`
+      : '/api/brand-rules/summarize';
+
+    const res = await fetch(url, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}` },
       body: formData,

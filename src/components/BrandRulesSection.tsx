@@ -22,7 +22,9 @@ interface BrandRulesSectionProps {
   onOrganizationUpdated?: (org: Organization) => void;
 }
 
-const MAX_FILE_BYTES = 10 * 1024 * 1024;
+const MAX_FILE_BYTES = 4 * 1024 * 1024;
+const FILE_TOO_LARGE_MSG =
+  'Files must be 4 MB or smaller. Try a shorter version or paste the key sections as text.';
 const MAX_WORDS = 1500;
 const ALLOWED_MIME_TYPES = new Set([
   'application/pdf',
@@ -55,7 +57,7 @@ function validateBrandFile(file: File, label: string): string | null {
     return `${label} file is empty. Please choose a valid PDF or Word (.docx) file.`;
   }
   if (file.size > MAX_FILE_BYTES) {
-    return `${label} file is ${formatBytes(file.size)}. Maximum allowed size is 10 MB.`;
+    return FILE_TOO_LARGE_MSG;
   }
   const lowerName = file.name.toLowerCase();
   const hasAllowedExt = lowerName.endsWith('.pdf') || lowerName.endsWith('.docx');
@@ -289,7 +291,7 @@ export const BrandRulesSection: React.FC<BrandRulesSectionProps> = ({
               )}
             </div>
             <p className="text-xs text-slate-500 mt-1 max-w-2xl">
-              Upload up to 2 documents (PDF or Word .docx, 10 MB max each) or paste text. We distill
+              Upload up to 2 documents (PDF or Word .docx, 4 MB max each) or paste text. We distill
               them into a concise Brand Rules summary (up to 1,500 words) covering voice, approved
               terms, terms to avoid, key messages, and required phrasing. Original files are never
               stored.
@@ -422,7 +424,7 @@ export const BrandRulesSection: React.FC<BrandRulesSectionProps> = ({
                     </div>
                   ) : (
                     <p className="text-[11px] text-slate-500">
-                      PDF or Word (.docx), 10 MB max.
+                      PDF or Word (.docx), 4 MB max.
                     </p>
                   )}
                 </div>
@@ -512,7 +514,7 @@ export const BrandRulesSection: React.FC<BrandRulesSectionProps> = ({
                     </div>
                   ) : (
                     <p className="text-[11px] text-slate-500">
-                      PDF or Word (.docx), 10 MB max.
+                      PDF or Word (.docx), 4 MB max.
                     </p>
                   )}
                 </div>

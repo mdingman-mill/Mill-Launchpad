@@ -41,6 +41,9 @@ import {
   handleAdminRemoveOrgMember,
   handleAdminRecalculateOrgUsage,
   handleAdminRecalculateAllUsage,
+  authorizeBrandRulesOwner,
+  MAX_BRAND_DOC_BYTES,
+  BRAND_FILE_TOO_LARGE_MSG,
   handleSummarizeBrandRules,
   handleSaveBrandRules,
   handleRemoveBrandRules,
@@ -484,14 +487,35 @@ export default async (req: Request): Promise<Response> => {
 
     // 9l. Workspace Brand Guidelines & Talking Points (owner-only, no generation credit used)
     if (method === 'POST' && pathname === '/api/brand-rules/summarize') {
+      // Verify Firebase ID token and team ownership BEFORE reading/parsing the upload body
+      let authCtx;
+      try {
+        const requestedOrgId = url.searchParams.get('organizationId')?.trim() || undefined;
+        authCtx = await authorizeBrandRulesOwner(authHeader, requestedOrgId);
+      } catch (authErr: any) {
+        const status =
+          typeof authErr?.status === 'number'
+            ? authErr.status
+            : authErr?.code === 'auth/id-token-expired'
+            ? 401
+            : 401;
+        const message =
+          status === 401 && !authErr?.message
+            ? 'Unauthorized: Please sign in again.'
+            : authErr?.message || 'Unauthorized: Please sign in again.';
+        return new Response(JSON.stringify({ error: message }), {
+          status,
+          headers: { 'Content-Type': 'application/json', ...corsHeaders },
+        });
+      }
+
       try {
         const formData = await req.formData();
-        const MAX_BYTES = 10 * 1024 * 1024;
         const readOptionalFile = async (fieldName: string) => {
           const entry = formData.get(fieldName);
           if (!entry || typeof entry === 'string') return null;
-          if (entry.size > MAX_BYTES) {
-            throw new Error(`File "${entry.name || fieldName}" exceeds the 10 MB maximum file size.`);
+          if (entry.size > MAX_BRAND_DOC_BYTES) {
+            throw new Error(BRAND_FILE_TOO_LARGE_MSG);
           }
           const ab = await entry.arrayBuffer();
           return {
@@ -527,21 +551,25 @@ export default async (req: Request): Promise<Response> => {
         const talkingPointsTextVal = formData.get('talkingPointsText');
         const replaceVal = formData.get('replaceExisting');
 
-        const result = await handleSummarizeBrandRules(authHeader, {
-          organizationId: typeof orgIdVal === 'string' ? orgIdVal.trim() : undefined,
-          guidelinesFile,
-          talkingPointsFile,
-          guidelinesText: typeof guidelinesTextVal === 'string' ? guidelinesTextVal : undefined,
-          talkingPointsText: typeof talkingPointsTextVal === 'string' ? talkingPointsTextVal : undefined,
-          replaceExisting: typeof replaceVal === 'string' && replaceVal === 'true',
-        });
+        const result = await handleSummarizeBrandRules(
+          authHeader,
+          {
+            organizationId: typeof orgIdVal === 'string' ? orgIdVal.trim() : undefined,
+            guidelinesFile,
+            talkingPointsFile,
+            guidelinesText: typeof guidelinesTextVal === 'string' ? guidelinesTextVal : undefined,
+            talkingPointsText: typeof talkingPointsTextVal === 'string' ? talkingPointsTextVal : undefined,
+            replaceExisting: typeof replaceVal === 'string' && replaceVal === 'true',
+          },
+          authCtx
+        );
         return new Response(JSON.stringify(result.data), {
           status: result.status,
           headers: { 'Content-Type': 'application/json', ...corsHeaders },
         });
       } catch (uploadErr: any) {
         const msg = uploadErr?.message || 'Unable to process brand guidelines upload.';
-        const status = msg.includes('10 MB') ? 413 : 400;
+        const status = msg === BRAND_FILE_TOO_LARGE_MSG ? 413 : 400;
         return new Response(JSON.stringify({ error: msg }), {
           status,
           headers: { 'Content-Type': 'application/json', ...corsHeaders },
